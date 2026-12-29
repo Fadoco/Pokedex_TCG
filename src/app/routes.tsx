@@ -1,0 +1,73 @@
+import { lazy, Suspense, type ReactNode } from 'react'
+import { IonContent, IonIcon, IonLabel, IonPage, IonRouterOutlet, IonSpinner, IonTabBar, IonTabButton, IonTabs } from '@ionic/react'
+import { IonReactRouter } from '@ionic/react-router'
+import { Navigate, Route } from 'react-router-dom'
+import { albumsOutline, heartOutline, homeOutline, scanOutline, searchOutline, settingsOutline } from 'ionicons/icons'
+
+const HomePage = lazy(() => import('../pages/HomePage').then((module) => ({ default: module.HomePage })))
+const CatalogPage = lazy(() => import('../pages/CatalogPage').then((module) => ({ default: module.CatalogPage })))
+const CollectionPage = lazy(() => import('../pages/CollectionPage').then((module) => ({ default: module.CollectionPage })))
+const FavoritesPage = lazy(() => import('../pages/FavoritesPage').then((module) => ({ default: module.FavoritesPage })))
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
+const CardDetailPage = lazy(() => import('../pages/CardDetailPage').then((module) => ({ default: module.CardDetailPage })))
+const ComparePage = lazy(() => import('../pages/ComparePage').then((module) => ({ default: module.ComparePage })))
+const ScannerPage = lazy(() => import('../pages/ScannerPage').then((module) => ({ default: module.ScannerPage })))
+
+function PageLoader() {
+  return (
+    <IonPage>
+      <IonContent><div className="loading-state"><IonSpinner name="crescent" /><span>Abrindo tela...</span></div></IonContent>
+    </IonPage>
+  )
+}
+
+function lazyElement(page: ReactNode) {
+  return <Suspense fallback={<PageLoader />}>{page}</Suspense>
+}
+
+export function AppRoutes() {
+  return (
+    <IonReactRouter>
+      <IonTabs>
+        <IonRouterOutlet>
+          <Route path="/home" element={lazyElement(<HomePage />)} />
+          <Route path="/catalog" element={lazyElement(<CatalogPage />)} />
+          <Route path="/catalog/:source/:id" element={lazyElement(<CardDetailPage />)} />
+          <Route path="/compare" element={lazyElement(<ComparePage />)} />
+          <Route path="/scan" element={lazyElement(<ScannerPage />)} />
+          <Route path="/collection" element={lazyElement(<CollectionPage />)} />
+          <Route path="/favorites" element={lazyElement(<FavoritesPage />)} />
+          <Route path="/settings" element={lazyElement(<SettingsPage />)} />
+          <Route path="/" element={<Navigate to="/home" replace />} />
+        </IonRouterOutlet>
+
+        <IonTabBar slot="bottom">
+          <IonTabButton tab="home" href="/home">
+            <IonIcon icon={homeOutline} />
+            <IonLabel>Inicio</IonLabel>
+          </IonTabButton>
+          <IonTabButton tab="catalog" href="/catalog">
+            <IonIcon icon={searchOutline} />
+            <IonLabel>Catalogo</IonLabel>
+          </IonTabButton>
+          <IonTabButton tab="scan" href="/scan">
+            <IonIcon icon={scanOutline} />
+            <IonLabel>Ler carta</IonLabel>
+          </IonTabButton>
+          <IonTabButton tab="collection" href="/collection">
+            <IonIcon icon={albumsOutline} />
+            <IonLabel>Colecao</IonLabel>
+          </IonTabButton>
+          <IonTabButton tab="favorites" href="/favorites">
+            <IonIcon icon={heartOutline} />
+            <IonLabel>Favoritos</IonLabel>
+          </IonTabButton>
+          <IonTabButton tab="settings" href="/settings">
+            <IonIcon icon={settingsOutline} />
+            <IonLabel>Ajustes</IonLabel>
+          </IonTabButton>
+        </IonTabBar>
+      </IonTabs>
+    </IonReactRouter>
+  )
+}

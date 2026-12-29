@@ -1,0 +1,560 @@
+import { useRef, useState } from 'react'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  IonBackButton,
+  IonButton,
+  IonButtons,
+  IonContent,
+  IonInput,
+  IonHeader,
+  IonModal,
+  IonPage,
+  IonSelect,
+  IonSelectOption,
+  IonSpinner,
+  IonTextarea,
+  IonTitle,
+  IonToolbar,
+} from '@ionic/react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import type { CatalogCard } from '../interfaces/card'
+import type { CardCondition } from '../interfaces/collection'
+import type { PriceCurrency } from '../interfaces/price'
+import { cardCatalogService } from '../services/api/cardCatalogService'
+import { extractMarketPrices, fetchExchangeRate, formatMoney } from '../services/api/prices'
+import { collectionService } from '../services/collectionService'
+import { comparisonService } from '../services/comparisonService'
+import { cardImageService } from '../services/cardImageService'
+import { priceHistoryService } from '../services/priceHistoryService'
+import { favoritesService } from '../services/favoritesService'
+import { CardArtwork } from '../components/CardArtwork'
+import { isCatalogLanguage } from '../interfaces/catalogLanguage'
+import { useAppStore } from '../store/appStore'
+
+type DetailParams = {
+  source: string
+  id: string
+}
+
+function DataRow({ label, value }: { label: string; value?: string | number | null }) {
+  if (value === undefined || value === null || value === '') return null
+  return (
+    <div className="detail-row">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function formatDate(value?: string) {
+  if (!value) return 'data nao informada pela fonte'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'data nao informada pela fonte' : date.toLocaleDateString('pt-BR')
+}
+
+function PriceSection({ card }: { card: CatalogCard }) {
+  const prices = extractMarketPrices(card)
+  const historyQuery = useQuery({
+    queryKey: ['price-history', card.source, card.language, card.id],
+    queryFn: async () => {
+      await priceHistoryService.recordCard(card)
+      return priceHistoryService.getForCard(card)
+    },
+    staleTime: 24 * 60 * 60 * 1000,
+  })
+  const ratePairs = [...new Set(
+    prices.flatMap((price) => (['USD', 'BRL'] as const)
+      .filter((currency) => currency !== price.currency)
+      .map((currency) => `${price.currency}:${currency}`)),
+  )]
+  const rateQueries = useQueries({
+    queries: ratePairs.map((pair) => {
+      const [base, quote] = pair.split(':') as [PriceCurrency, PriceCurrency]
+      return {
+        queryKey: ['exchange-rate', base, quote],
+        queryFn: () => fetchExchangeRate(base, quote),
+        staleTime: 24 * 60 * 60 * 1000,
+        retry: 1,
+      }
+    }),
+  })
+  const rateByPair = new Map(ratePairs.map((pair, index) => [pair, rateQueries[index]]))
+
+  const renderCurrency = (price: (typeof prices)[number], currency: 'USD' | 'BRL') => {
+    if (price.currency === currency) {
+      return (
+        <div className="price-currency-line">
+          <strong>{formatMoney(price.amount, currency)}</strong>
+          <span>Atualizado: {formatDate(price.updatedAt)}</span>
+        </div>
+      )
+    }
+
+    const rateQuery = rateByPair.get(`${price.currency}:${currency}`)
+    if (!rateQuery?.data) {
+      return (
+        <div className="price-currency-line">
+          <strong>{rateQuery?.isError ? 'Conversao indisponivel' : 'Buscando conversao...'}</strong>
+          <span>Referencia cambial indisponivel</span>
+        </div>
+      )
+    }
+    return (
+      <div className="price-currency-line">
+        <strong>{formatMoney(price.amount * rateQuery.data.rate, currency)}</strong>
+        <span>
+          Mercado atualizado: {formatDate(price.updatedAt)} · Cambio de referencia: {formatDate(rateQuery.data.date)}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <section className="detail-section">
+      <h2>Precos em dolar e real</h2>
+      {prices.length === 0 ? (
+        <div className="price-unavailable">A fonte nao disponibilizou precos para esta carta.</div>
+      ) : (
+        <div className="price-list">
+          {prices.map((price, index) => (
+            <article className="price-card" key={`${price.source}-${price.label}-${index}`}>
+              <div className="price-source-heading">
+                <strong>{price.label}</strong>
+                <span>{price.source}</span>
+              </div>
+              {price.currency !== 'USD' && price.currency !== 'BRL' && (
+                <p className="source-note">
+                  Cotacao original: {formatMoney(price.amount, price.currency)} · Atualizado: {formatDate(price.updatedAt)}
+                </p>
+              )}
+              {renderCurrency(price, 'USD')}
+              {renderCurrency(price, 'BRL')}
+            </article>
+          ))}
+        </div>
+      )}
+      {historyQuery.data && historyQuery.data.length > 0 && (
+        <div className="price-history">
+          <h3>Historico local recente</h3>
+          <div className="price-history-list">
+            {historyQuery.data.slice(0, 8).map((entry) => (
+              <div className="price-history-row" key={`${entry.marketSource}-${entry.label}-${entry.currency}-${entry.fetchedAt}`}>
+                <span>{entry.marketSource} · {entry.label}</span>
+                <strong>{formatMoney(entry.amount, entry.currency)}</strong>
+                <time dateTime={entry.fetchedAt}>{formatDate(entry.fetchedAt)}</time>
+              </div>
+            ))}
+          </div>
+          <p className="source-note">Coletado neste dispositivo ao abrir a carta; cada tipo de cotacao guarda ate 52 registros.</p>
+        </div>
+      )}
+      {historyQuery.isError && <p className="source-note">Historico local indisponivel: {historyQuery.error.message}</p>}
+      <p className="source-note">USD/BRL sao conversoes de referencia quando a fonte publica outra moeda, nao cotacoes brasileiras. Fonte cambial: Frankfurter.</p>
+    </section>
+  )
+}
+
+export function CardDetailPage() {
+  const params = useParams<DetailParams>()
+  const [searchParams] = useSearchParams()
+  const catalogLanguage = useAppStore((state) => state.catalogLanguage)
+  const source = params.source === 'pokemon-tcg' ? 'pokemon-tcg' : 'tcgdex'
+  const id = decodeURIComponent(params.id ?? '')
+  const requestedLanguage = searchParams.get('lang')
+  const language = requestedLanguage && isCatalogLanguage(requestedLanguage) ? requestedLanguage : catalogLanguage
+  const [imageOpen, setImageOpen] = useState(false)
+  const [imageError, setImageError] = useState<string | null>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const [collectionOpen, setCollectionOpen] = useState(false)
+  const [quantity, setQuantity] = useState('1')
+  const [condition, setCondition] = useState<CardCondition>('Near Mint')
+  const [finish, setFinish] = useState('Normal')
+  const [acquiredAt, setAcquiredAt] = useState('')
+  const [purchasePrice, setPurchasePrice] = useState('')
+  const [purchaseCurrency, setPurchaseCurrency] = useState<'USD' | 'BRL'>('BRL')
+  const [storageLocation, setStorageLocation] = useState('')
+  const [notes, setNotes] = useState('')
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+
+  const detailQuery = useQuery({
+    queryKey: ['card-detail', source, language, id],
+    queryFn: () => cardCatalogService.getCard(source, id, language),
+  })
+
+  const card = detailQuery.data
+  const collectionQuery = useQuery({
+    queryKey: ['user-collection'],
+    queryFn: () => collectionService.list(),
+  })
+  const imageQuery = useQuery({
+    queryKey: ['card-image', source, id],
+    queryFn: () => cardImageService.getUrl(source, id),
+    staleTime: Infinity,
+  })
+  const comparisonQuery = useQuery({
+    queryKey: ['card-comparison'],
+    queryFn: () => comparisonService.list(),
+  })
+  const favoritesQuery = useQuery({
+    queryKey: ['favorites'],
+    queryFn: () => favoritesService.list(),
+  })
+  const addCollectionMutation = useMutation({
+    mutationFn: async () => {
+      if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
+      return collectionService.upsert({
+        cardId: card.id,
+        source: card.source,
+        language: card.language,
+        name: card.name,
+        imageSmall: card.imageSmall,
+        setName: card.setName,
+        cardNumber: card.localNumber,
+        quantity: Number(quantity),
+        condition,
+        finish,
+        acquiredAt: acquiredAt || undefined,
+        purchasePrice: purchasePrice ? Number(purchasePrice) : undefined,
+        purchaseCurrency: purchasePrice ? purchaseCurrency : undefined,
+        storageLocation: storageLocation || undefined,
+        notes: notes || undefined,
+      })
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['user-collection'] })
+      setCollectionOpen(false)
+    },
+  })
+  const imageMutation = useMutation({
+    mutationFn: async (file: File) => cardImageService.save(source, id, file),
+    onSuccess: async () => {
+      setImageError(null)
+      await queryClient.invalidateQueries({ queryKey: ['card-image', source, id] })
+    },
+    onError: (error: Error) => setImageError(error.message),
+  })
+  const removeImageMutation = useMutation({
+    mutationFn: async () => cardImageService.remove(source, id),
+    onSuccess: async () => {
+      setImageError(null)
+      await queryClient.invalidateQueries({ queryKey: ['card-image', source, id] })
+    },
+    onError: (error: Error) => setImageError(error.message),
+  })
+  const compareMutation = useMutation({
+    mutationFn: async () => {
+      if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
+      return comparisonService.add(card)
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['card-comparison'] }),
+  })
+  const favoriteMutation = useMutation({
+    mutationFn: async () => {
+      if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
+      const current = favoritesQuery.data?.find((item) => item.source === card.source && item.language === card.language && item.cardId === card.id)
+      return current ? favoritesService.remove(current.key) : favoritesService.add(card)
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
+  })
+  const collectionKey = card ? collectionService.getKey(card.source, card.id) : ''
+  const isInCollection = collectionQuery.data?.some((item) => item.key === collectionKey) ?? false
+  const isCompared = comparisonQuery.data?.some((item) => item.source === card?.source && item.id === card?.id) ?? false
+  const isFavorite = favoritesQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
+  const customImageUrl = imageQuery.data
+  const openCollectionForm = () => {
+    const existing = collectionQuery.data?.find((item) => item.key === collectionKey)
+    setQuantity(String(existing?.quantity ?? 1))
+    setCondition(existing?.condition ?? 'Near Mint')
+    setFinish(existing?.finish ?? 'Normal')
+    setAcquiredAt(existing?.acquiredAt ?? '')
+    setPurchasePrice(existing?.purchasePrice === undefined ? '' : String(existing.purchasePrice))
+    setPurchaseCurrency(existing?.purchaseCurrency ?? 'BRL')
+    setStorageLocation(existing?.storageLocation ?? '')
+    setNotes(existing?.notes ?? '')
+    setCollectionOpen(true)
+  }
+
+  const shareCard = async () => {
+    if (!card) return
+    const text = `${card.name} - ${card.setName ?? 'Colecao nao informada'} - Carta ${card.localNumber}`
+    if (navigator.share) await navigator.share({ title: card.name, text })
+    else await navigator.clipboard?.writeText(text)
+  }
+
+  return (
+    <IonPage>
+      <IonHeader>
+        <IonToolbar>
+          <IonButtons slot="start">
+            <IonBackButton defaultHref="/catalog" text="Voltar" />
+          </IonButtons>
+          <IonTitle>{detailQuery.isLoading ? 'Detalhes' : card?.name ?? 'Carta nao encontrada'}</IonTitle>
+        </IonToolbar>
+      </IonHeader>
+
+      <IonContent className="ion-padding">
+        {detailQuery.isLoading ? (
+          <div className="loading-state"><IonSpinner name="crescent" /><span>Consultando detalhes...</span></div>
+        ) : detailQuery.isError || !card ? (
+          <div className="empty-state error-state">
+            <h2>Detalhes indisponiveis</h2>
+            <p>A API nao retornou esta carta ou esta fora do alcance atual.</p>
+          </div>
+        ) : (
+          <div className="detail-layout">
+            <section className="detail-image-column">
+              {customImageUrl || card.imageLarge ? (
+                <button className="detail-image-button" type="button" onClick={() => setImageOpen(true)} aria-label="Ampliar imagem da carta">
+                  <CardArtwork source={card.source} cardId={card.id} fallbackUrl={card.imageLarge} alt={card.name} />
+                </button>
+              ) : (
+                <CardArtwork
+                  source={card.source}
+                  cardId={card.id}
+                  fallbackUrl={card.imageLarge}
+                  alt={card.name}
+                  placeholderClassName="detail-image-placeholder"
+                />
+              )}
+              <input
+                ref={imageInput}
+                className="hidden-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  if (file) imageMutation.mutate(file)
+                  event.currentTarget.value = ''
+                }}
+              />
+              <IonButton
+                expand="block"
+                fill="outline"
+                disabled={imageMutation.isPending}
+                onClick={() => imageInput.current?.click()}
+              >
+                {imageMutation.isPending ? 'Salvando imagem...' : customImageUrl ? 'Trocar imagem local' : 'Adicionar imagem local'}
+              </IonButton>
+              {customImageUrl && (
+                <IonButton
+                  expand="block"
+                  fill="clear"
+                  color="medium"
+                  disabled={removeImageMutation.isPending}
+                  onClick={() => removeImageMutation.mutate()}
+                >
+                  Restaurar imagem da fonte
+                </IonButton>
+              )}
+              {imageError && <p className="form-error">{imageError}</p>}
+              <IonButton
+                expand="block"
+                fill="outline"
+                disabled={favoriteMutation.isPending}
+                onClick={() => favoriteMutation.mutate()}
+              >
+                {isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
+              </IonButton>
+              {favoriteMutation.isError && <p className="form-error">{favoriteMutation.error.message}</p>}
+              <IonButton expand="block" fill="outline" onClick={shareCard}>Compartilhar carta</IonButton>
+              <IonButton expand="block" onClick={openCollectionForm}>
+                {isInCollection ? 'Editar na minha colecao' : 'Adicionar a minha colecao'}
+              </IonButton>
+              <IonButton
+                expand="block"
+                fill="outline"
+                disabled={compareMutation.isPending || isCompared}
+                onClick={() => compareMutation.mutate()}
+              >
+                {isCompared ? 'Ja esta no comparador' : 'Adicionar ao comparador'}
+              </IonButton>
+              {isCompared && <IonButton expand="block" fill="clear" onClick={() => navigate('/compare')}>Abrir comparador</IonButton>}
+              {compareMutation.isError && <p className="form-error">{compareMutation.error.message}</p>}
+              {addCollectionMutation.isError && (
+                <p className="form-error">{addCollectionMutation.error.message}</p>
+              )}
+            </section>
+
+            <div className="detail-content">
+              <header className="detail-heading">
+                <div>
+                  <span className="eyebrow">{card.category ?? 'Categoria nao informada'}</span>
+                  <h1>{card.name}</h1>
+                </div>
+                {card.hp !== undefined && <span className="hp-badge">{card.hp} HP</span>}
+              </header>
+
+              {card.description && <p className="detail-description">{card.description}</p>}
+
+              <section className="detail-section">
+                <h2>Informacoes da carta</h2>
+                <div className="detail-grid">
+                  <DataRow label="Numero" value={card.localNumber} />
+                  <DataRow label="Colecao" value={card.setName} />
+                  <DataRow label="Codigo" value={card.setId} />
+                  <DataRow label="Raridade" value={card.rarity} />
+                  <DataRow label="Estagio" value={card.stage} />
+                  <DataRow label="Artista" value={card.artist} />
+                  <DataRow label="Idioma" value={card.language === 'en' ? 'Ingles' : card.language} />
+                  <DataRow label="Atualizado pela fonte" value={card.sourceUpdatedAt ? new Date(card.sourceUpdatedAt).toLocaleString('pt-BR') : undefined} />
+                  <DataRow label="Pokedex nacional" value={card.nationalPokedexNumbers.length ? card.nationalPokedexNumbers.join(', ') : undefined} />
+                  <DataRow label="Evolui de" value={card.evolvesFrom} />
+                  <DataRow label="Proxima evolucao" value={card.evolvesTo.length ? card.evolvesTo.join(', ') : undefined} />
+                </div>
+              </section>
+
+              {card.types.length > 0 && (
+                <section className="detail-section">
+                  <h2>Tipos</h2>
+                  <div className="type-row">
+                    {card.types.map((type) => <span className="type-chip detail-type" key={type}>{type}</span>)}
+                  </div>
+                </section>
+              )}
+
+              {card.subtypes.length > 0 && (
+                <section className="detail-section">
+                  <h2>Subtipos</h2>
+                  <div className="type-row">
+                    {card.subtypes.map((subtype) => <span className="tag-chip" key={subtype}>{subtype}</span>)}
+                  </div>
+                </section>
+              )}
+
+              {card.abilities.length > 0 && (
+                <section className="detail-section">
+                  <h2>Habilidades</h2>
+                  {card.abilities.map((ability) => (
+                    <article className="effect-card" key={ability.name}>
+                      <strong>{ability.name}{ability.type ? ` · ${ability.type}` : ''}</strong>
+                      {ability.effect && <p>{ability.effect}</p>}
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              {card.attacks.length > 0 && (
+                <section className="detail-section">
+                  <h2>Ataques</h2>
+                  {card.attacks.map((attack) => (
+                    <article className="attack-card" key={`${attack.name}-${attack.damage ?? ''}`}>
+                      <div className="attack-heading">
+                        <strong>{attack.name}</strong>
+                        {attack.damage && <span>{attack.damage}</span>}
+                      </div>
+                      {attack.cost.length > 0 && <p className="attack-cost">Energia: {attack.cost.join(' · ')}</p>}
+                      {attack.effect && <p>{attack.effect}</p>}
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              <section className="detail-section">
+                <h2>Combate</h2>
+                <div className="detail-grid">
+                  <DataRow label="Fraquezas" value={card.weaknesses.length ? card.weaknesses.map((item) => `${item.type}${item.value ? ` ${item.value}` : ''}`).join(', ') : undefined} />
+                  <DataRow label="Resistencias" value={card.resistances.length ? card.resistances.map((item) => `${item.type}${item.value ? ` ${item.value}` : ''}`).join(', ') : undefined} />
+                  <DataRow label="Custo de recuo" value={card.retreatCost === undefined ? undefined : `${card.retreatCost} energia(s)`} />
+                </div>
+              </section>
+
+              <PriceSection card={card} />
+
+              <p className="source-note">Fonte principal dos dados: {card.source === 'tcgdex' ? 'TCGdex' : 'Pokemon TCG API'}.</p>
+            </div>
+          </div>
+        )}
+      </IonContent>
+
+      <IonModal isOpen={imageOpen} onDidDismiss={() => setImageOpen(false)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>{card?.name}</IonTitle>
+            <IonButtons slot="end">
+              <IonButton onClick={() => setImageOpen(false)}>Fechar</IonButton>
+            </IonButtons>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="image-modal-content">
+          {card && (customImageUrl || card.imageLarge) && <img src={customImageUrl ?? card.imageLarge} alt={card.name} />}
+        </IonContent>
+      </IonModal>
+
+      <IonModal isOpen={collectionOpen} onDidDismiss={() => setCollectionOpen(false)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Minha colecao</IonTitle>
+            <IonButtons slot="end">
+              <IonButton onClick={() => setCollectionOpen(false)}>Fechar</IonButton>
+            </IonButtons>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <h2 className="collection-modal-title">{card?.name}</h2>
+          <IonInput
+            label="Quantidade"
+            type="number"
+            min="1"
+            value={quantity}
+            onIonInput={(event) => setQuantity(String(event.detail.value ?? '1'))}
+          />
+          <IonSelect label="Conservacao" value={condition} onIonChange={(event) => setCondition(event.detail.value)}>
+            <IonSelectOption value="Near Mint">Near Mint</IonSelectOption>
+            <IonSelectOption value="Lightly Played">Lightly Played</IonSelectOption>
+            <IonSelectOption value="Moderately Played">Moderately Played</IonSelectOption>
+            <IonSelectOption value="Heavily Played">Heavily Played</IonSelectOption>
+            <IonSelectOption value="Damaged">Damaged</IonSelectOption>
+          </IonSelect>
+          <IonSelect label="Acabamento" value={finish} onIonChange={(event) => setFinish(event.detail.value)}>
+            <IonSelectOption value="Normal">Normal</IonSelectOption>
+            <IonSelectOption value="Holo">Holo</IonSelectOption>
+            <IonSelectOption value="Reverse Holo">Reverse Holo</IonSelectOption>
+            <IonSelectOption value="First Edition">Primeira edicao</IonSelectOption>
+            <IonSelectOption value="Other">Outro</IonSelectOption>
+          </IonSelect>
+          <IonInput
+            label="Data de aquisicao"
+            type="date"
+            value={acquiredAt}
+            onIonInput={(event) => setAcquiredAt(String(event.detail.value ?? ''))}
+          />
+          <div className="purchase-input-row">
+            <IonInput
+              label="Valor pago"
+              type="number"
+              min="0"
+              step="0.01"
+              value={purchasePrice}
+              onIonInput={(event) => setPurchasePrice(String(event.detail.value ?? ''))}
+            />
+            <IonSelect label="Moeda" value={purchaseCurrency} onIonChange={(event) => setPurchaseCurrency(event.detail.value)}>
+              <IonSelectOption value="BRL">BRL</IonSelectOption>
+              <IonSelectOption value="USD">USD</IonSelectOption>
+            </IonSelect>
+          </div>
+          <IonInput
+            label="Local de armazenamento"
+            value={storageLocation}
+            onIonInput={(event) => setStorageLocation(String(event.detail.value ?? ''))}
+          />
+          <IonTextarea
+            label="Observacoes"
+            value={notes}
+            onIonInput={(event) => setNotes(String(event.detail.value ?? ''))}
+            autoGrow
+          />
+          <IonButton
+            expand="block"
+            className="ion-margin-top"
+            disabled={addCollectionMutation.isPending || !Number.isInteger(Number(quantity)) || Number(quantity) < 1}
+            onClick={() => addCollectionMutation.mutate()}
+          >
+            {addCollectionMutation.isPending ? 'Salvando...' : 'Salvar na colecao'}
+          </IonButton>
+          {addCollectionMutation.isError && <p className="form-error">{addCollectionMutation.error.message}</p>}
+        </IonContent>
+      </IonModal>
+    </IonPage>
+  )
+}
