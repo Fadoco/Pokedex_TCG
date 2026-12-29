@@ -10,11 +10,19 @@
   --ion-toolbar-background: #10131a;
   --ion-toolbar-color: #f7f8fa;
   --ion-tab-bar-background: #10131a;
-  --ion-tab-bar-color: #7d8492;
+  --ion-tab-bar-color: #aab0bb;
   --ion-tab-bar-color-selected: #ff4655;
   --ion-color-primary: #ff4655;
   --ion-card-background: #151922;
   --ion-item-background: #151922;
+  --carddex-bg: #090b10;
+  --carddex-surface: #12151c;
+  --carddex-raised: #181c25;
+  --carddex-border: rgba(255, 255, 255, 0.075);
+  --carddex-muted: #aab0bb;
+  --carddex-text: #f7f8fa;
+  --carddex-accent: #ff4655;
+  --carddex-accent-soft: rgba(255, 70, 85, 0.12);
 }
 
 :root[data-theme="light"] {
@@ -25,10 +33,30 @@
   --ion-toolbar-background: #ffffff;
   --ion-toolbar-color: #171923;
   --ion-tab-bar-background: #ffffff;
-  --ion-tab-bar-color: #747b89;
+  --ion-tab-bar-color: #646b78;
   --ion-tab-bar-color-selected: #e33442;
   --ion-card-background: #ffffff;
   --ion-item-background: #ffffff;
+  --carddex-bg: #f3f5f8;
+  --carddex-surface: #ffffff;
+  --carddex-raised: #f8f9fb;
+  --carddex-border: rgba(23, 25, 35, 0.09);
+  --carddex-muted: #646b78;
+  --carddex-text: #171923;
+  --carddex-accent: #e33442;
+  --carddex-accent-soft: rgba(227, 52, 66, 0.1);
+}
+
+ion-input,
+ion-textarea,
+ion-select {
+  --placeholder-color: var(--carddex-muted);
+  --placeholder-opacity: 1;
+}
+
+ion-tab-bar ion-label {
+  font-size: 12px;
+  font-weight: 600;
 }
 
 * {
@@ -39,4 +67,15 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background: var(--carddex-bg);
+}
+
+ion-tab-bar {
+  min-height: 58px;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--carddex-border);
+}
+
+ion-content {
+  --padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }

@@ -1,11 +1,11 @@
-import type { CatalogCard } from '../interfaces/card'
+import type { CardReference, CatalogCard } from '../interfaces/card'
 import type { PriceHistoryEntry } from '../interfaces/price'
 import { databaseService } from '../database/databaseService'
 import { extractMarketPrices } from './api/prices'
 
 interface PriceHistoryStorage {
   savePriceHistory(card: CatalogCard, entries: PriceHistoryEntry[]): Promise<void>
-  getPriceHistory(card: CatalogCard): Promise<PriceHistoryEntry[]>
+  getPriceHistory(card: CardReference): Promise<PriceHistoryEntry[]>
 }
 
 export class PriceHistoryService {
@@ -30,7 +30,7 @@ export class PriceHistoryService {
     })))
   }
 
-  getForCard(card: CatalogCard) {
+  getForCard(card: CardReference) {
     return this.storage.getPriceHistory(card)
   }
 }

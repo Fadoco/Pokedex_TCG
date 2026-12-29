@@ -9,6 +9,8 @@ interface AppState {
   setTheme: (theme: Theme) => void
   catalogLanguage: CatalogLanguage
   setCatalogLanguage: (language: CatalogLanguage) => void
+  onboardingComplete: boolean
+  setOnboardingComplete: (complete: boolean) => void
   databaseReady: boolean
   setDatabaseReady: (ready: boolean) => void
 }
@@ -20,6 +22,8 @@ export const useAppStore = create<AppState>()(
       setTheme: (theme) => set({ theme }),
       catalogLanguage: 'en',
       setCatalogLanguage: (catalogLanguage) => set({ catalogLanguage }),
+      onboardingComplete: false,
+      setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
       databaseReady: false,
       setDatabaseReady: (databaseReady) => set({ databaseReady }),
     }),
@@ -28,10 +32,11 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         theme: state.theme,
         catalogLanguage: state.catalogLanguage,
+        onboardingComplete: state.onboardingComplete,
       }),
       merge: (persistedState, currentState) => ({
         ...currentState,
-        ...(persistedState as Partial<Pick<AppState, 'theme' | 'catalogLanguage'>>),
+        ...(persistedState as Partial<Pick<AppState, 'theme' | 'catalogLanguage' | 'onboardingComplete'>>),
         databaseReady: false,
       }),
     },

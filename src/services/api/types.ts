@@ -6,4 +6,11 @@ export interface CardApiAdapter {
   searchCards(query: string, page: number, pageSize: number, language?: CatalogLanguage): Promise<CardSearchResult>
   getCard(id: string, language?: CatalogLanguage): Promise<CatalogCard | null>
   listAllCards?(language?: CatalogLanguage): Promise<CatalogCard[]>
+  syncCatalog?(language: CatalogLanguage, etag?: string): Promise<CatalogSyncResult>
+}
+
+export interface CatalogSyncResult {
+  cards: CatalogCard[]
+  etag?: string
+  notModified: boolean
 }

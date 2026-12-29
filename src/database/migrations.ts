@@ -1,4 +1,4 @@
-export const schemaVersion = 3
+export const schemaVersion = 5
 
 export const migrations = [
   `CREATE TABLE IF NOT EXISTS app_settings (
@@ -70,6 +70,37 @@ export const migrations = [
     notes TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY(source_name, card_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS collection_items (
+    item_key TEXT PRIMARY KEY,
+    source_name TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    language_code TEXT NOT NULL DEFAULT 'en',
+    name TEXT NOT NULL,
+    image_small TEXT,
+    set_name TEXT,
+    card_number TEXT NOT NULL,
+    rarity TEXT,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    condition TEXT NOT NULL,
+    finish TEXT NOT NULL,
+    acquired_at TEXT,
+    purchase_price REAL,
+    purchase_currency TEXT,
+    storage_location TEXT,
+    notes TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE(source_name, card_id, language_code)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_updated
+    ON collection_items(updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_set
+    ON collection_items(set_name)`,
+  `CREATE TABLE IF NOT EXISTS collection_sync_outbox (
+    item_key TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    deleted INTEGER NOT NULL,
+    item_json TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS price_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

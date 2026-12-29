@@ -1,96 +1,68 @@
-# Pokedex TCG
+# CardDex
 
-Base executavel do aplicativo Pokedex TCG, construida com React, TypeScript, Ionic, Vite, Capacitor e Zustand.
+Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e Capacitor. O aplicativo funciona sem conta e mantém a coleção no dispositivo.
 
-## Arquitetura
+## Recursos implementados
 
-- `src/app`: provedores globais e navegacao.
-- `src/pages`: telas principais.
-- `src/features`: modulos funcionais por dominio nas fases seguintes.
-- `src/components`: componentes reutilizaveis.
-- `src/database`: migracoes e adaptadores locais.
-- `src/services`: integracoes HTTP e adaptadores de APIs.
-- `src/store`: estado persistente da interface.
-- `src/interfaces`: modelos e contratos de dados.
-- `src/styles`: temas e estilos compartilhados.
-- `src/utils`: utilitarios puros.
+- Catálogo TCGdex multilíngue; impressões são agrupadas somente quando a fonte e o identificador original coincidem exatamente.
+- Pesquisa no catálogo local sincronizado e busca online; os idiomas são baixados sob demanda.
+- Dashboard de colecionador e navegação inferior: Início, Catálogo, Coleção, Descobrir e Perfil.
+- Álbum com visualizações em grade grande, grade compacta, lista e álbum; pesquisa, filtros, ordenação e agrupamento por coleção, idioma ou categoria.
+- Dados de posse, categorias, favoritos, comparação de cartas, edição e remoção confirmada.
+- Perfil local com imagem, capa e controles de visibilidade.
+- Conta opcional Firebase com email verificado, convites aleatórios para amigos e gerenciamento de links revogáveis.
+- Sincronização da coleção com consentimento explícito; sem conta, a coleção continua local e offline.
+- Exportação CSV e backup/restauração JSON compatível com backups da versão anterior.
+- Preços e histórico observados de fontes identificadas; valores e moedas permanecem separados. O total investido é calculado com base nos valores informados pelo colecionador.
+- Compartilhamento por snapshot hospedado, com informações pessoais controladas pelas opções de visibilidade e validade de 30 dias.
+- Tema claro/escuro, imagens sob demanda e carregamento progressivo.
 
-Novas fontes de dados devem implementar um adaptador de API e nao alterar diretamente a interface.
+## Dados, privacidade e limitações
 
-## Persistencia
+- A coleção e o catálogo usam IndexedDB na web e SQLite em Android/iOS. Perfil pessoal e mídias continuam locais; a conta usa o email apenas para autenticação.
+- A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
+- A sincronização inicial mescla por carta usando a atualização mais recente; depois envia alterações em uma fila local e propaga exclusões por tombstones. O catálogo TCG nunca é enviado à conta.
+- Amigos são adicionados por código aleatório de convite e precisam aceitar o pedido; emails não são pesquisáveis.
+- Links de perfil usam snapshots no Firestore, expiram em 30 dias e podem ser revogados pelo dono. A revogação bloqueia novos acessos pelo link, mas não remove cópias que alguém já salvou.
+- O agrupamento multilíngue é conservador para evitar unir cartas diferentes. A pesquisa considera os idiomas disponíveis localmente; sincronizar outros idiomas pode consumir rede e armazenamento.
+- Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
+- Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
+- Catálogo e coleção virtualizam os itens montados no DOM; a coleção ainda carrega e filtra seus registros locais em memória.
+- A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha o ETag da TCGdex e permite respostas `304` quando o catálogo não mudou; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. No desenvolvimento local, o app acessa a TCGdex diretamente.
+- Imagens ausentes na fonte podem ser substituídas pelo usuário no dispositivo.
 
-Android e iOS usam SQLite por meio de `@capacitor-community/sqlite`. Na web, o catalogo, imagens locais e historico de precos usam IndexedDB; preferencias, favoritos e colecao pessoal usam armazenamento local. Catalogos TCGdex sao sincronizados sob demanda e separados por idioma.
+## Persistência e compatibilidade
 
-Entidades ja criadas no esquema:
+A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada.
 
-- cards, sets, favorites, user_collection
-- sync_history, search_history, app_settings
-- price_history para futuras coletas periodicas
+## Desenvolvimento
 
-Entidades previstas para ampliar a modelagem:
+Requisitos: Node.js compatível com as versões declaradas pelo Vite e npm.
 
-- cards, card_variants, card_images
-- pokemon, types, attacks, abilities
-- sets, series, artists, languages, rarities
-- card_prices, price_history
-- user_collection, collection_lists
-- favorites, search_history
-- sync_history, app_settings
-
-## Fontes
-
-- Pokemon TCG API v2: fonte principal de catalogo e dados comerciais, quando disponiveis. A API aceita uso sem chave com limites menores.
-- TCGdex: fonte complementar e multilinguagem, com completude variavel.
-- TCGplayer/Cardmarket: cotacoes futuras somente com acesso e licenciamento adequados.
-
-Precos publicados em USD sao mostrados nessa moeda; quando a fonte publica EUR, os valores em USD e BRL sao conversoes de referencia. A taxa e sua data de observacao sao mostradas separadamente da data de atualizacao da cotacao. A conversao nao representa cotacao de mercado brasileira. Taxas de referencia usam Frankfurter. Ao abrir os detalhes, o cache da carta e renovado se tiver mais de sete dias; as cotacoes observadas ficam no aparelho, com ate 52 registros por tipo.
-
-Essa verificacao ocorre quando o app esta em uso e abre os detalhes. Uma tarefa que execute semanalmente com o app fechado ainda depende de backend agendado e de uma fonte de precos/licenca escolhida; nenhuma credencial ou hospedagem foi fornecida.
-
-## Funcionalidades implementadas
-
-- Busca online e local sobre catalogo sincronizado.
-- Catalogos TCGdex em 12 idiomas disponiveis na API, sincronizados separadamente sob demanda.
-- Paginacao progressiva para limitar a quantidade de cartas renderizadas.
-- Detalhes de carta, com dados obtidos sob demanda.
-- Substituicao opcional de imagem por arquivo local JPG, PNG ou WebP (ate 10 MB); os dados oficiais nao sao alterados.
-- Precos em USD/BRL, datas de cotacao/cambio e historico local de observacoes.
-- Colecao pessoal local com quantidade, condicao, acabamento, aquisicao, valor pago, local e observacoes.
-- Favoritos locais, com acesso direto aos detalhes da carta.
-- Comparador de ate tres cartas.
-- Exportacao CSV e backup/restauracao JSON da colecao.
-- Scanner de foto com OCR local em ingles e confirmacao/correcao da pesquisa no catalogo.
-
-Imagens que a fonte nao fornece permanecem sem imagem ate o usuario selecionar uma imagem local. A sincronizacao do catalogo nao baixa imagens em massa; elas sao carregadas sob demanda.
-
-O scanner le texto e numeros da imagem e sugere cartas; ele nao compara visualmente a arte nem garante identificacao. O worker e os dados de OCR podem precisar de internet na primeira execucao. A foto processada nao e enviada ao servidor.
-
-## Riscos
-
-- Limites e disponibilidade das APIs.
-- Mudancas de schema e duplicidade entre fontes.
-- Imagens e nomes sujeitos a direitos de uso.
-- Dados comerciais podem exigir licenciamento separado.
-- Chaves secretas nao devem ser incorporadas ao app; producao deve usar backend intermediario.
-- Dados ausentes devem ser indicados como indisponiveis, nunca inventados.
-
-## Comandos
+O build de produção mantém as páginas sob demanda e distribui dependências compartilhadas em chunks com alvo de 400 KB. Isso reduz o tamanho dos arquivos individuais, mas não elimina o JavaScript necessário às telas que usam essas dependências; a divisão atual não demonstrou redução do payload inicial comprimido.
 
 ```bash
 npm install
 npm run dev
 npm run test
+npm run lint
 npm run build
-npm run android:add
-npm run ios:add
 ```
 
-## Planejamento
+Para compilar para dispositivos, configure os toolchains nativos e use `npm run android:sync` ou `npm run ios:sync`.
 
-1. Fundacao - base executavel.
-2. APIs, cache e sincronizacao do catalogo resumido em ingles.
-3. Pesquisa paginada e detalhes sob demanda.
-4. Colecao pessoal local com dados de posse.
-5. Precos USD/BRL, renovacao local a cada sete dias ao abrir detalhes e historico local; agendamento em nuvem ainda pendente.
-6. Comparador, exportacao/backup, imagem local, favoritos e identificacao assistida por OCR implementados.
-7. Rotas carregadas sob demanda; testes/build/lint web. Compilacao e teste em Android/iOS dependem dos toolchains nativos e dispositivos.
+### Firebase e Cloudflare Pages
+
+1. Crie um projeto Firebase, ative Authentication com email/senha e crie o banco Cloud Firestore.
+2. Copie `.env.example` para `.env.local` e preencha as quatro variáveis `VITE_FIREBASE_*` com a configuração pública do app web Firebase. Elas não são chaves de administrador; restrinja a API key aos domínios usados. Nunca coloque uma service-account key no app.
+3. Publique regras e índices com `firebase deploy --only firestore --project <project-id>` e inclua o domínio público do CardDex nos domínios autorizados do Firebase Authentication.
+4. No Cloudflare Pages, use `npm run build` como comando e `dist` como diretório de saída. Configure as mesmas variáveis `VITE_FIREBASE_*` no ambiente de build do projeto. `public/_redirects` atende rotas do React e `functions/api/tcgdex/[[path]].ts` fornece o proxy condicional do catálogo.
+
+O workspace está preparado para esse fluxo, mas nenhum projeto Firebase foi criado, nenhuma credencial foi configurada e nenhum deploy foi publicado.
+
+### Pesquisa de preços
+
+- [TCGdex — resposta da lista de cartas](https://tcgdex.dev/rest/cards): o formato resumido documentado contém identificador, nome, número e imagem, sem preços de mercado.
+- [Pokémon TCG API — obter uma carta](https://docs.pokemontcg.io/api-reference/cards/get-card/): a amostra inclui preços TCGplayer e `updatedAt`; [a API permite uso sem chave com limites menores](https://docs.pokemontcg.io/), mas a documentação consultada não garante atualização semanal nem uma licença de redistribuição de preços.
+- [TCGplayer API — início](https://docs.tcgplayer.com/docs/getting-started): informa que não concede novas chaves de acesso; exige chave pública/privada e protege esses segredos fora do cliente.
+- [Firebase — preços e cotas](https://firebase.google.com/pricing) e [Cloudflare Pages — limites](https://developers.cloudflare.com/pages/platform/limits/): cotas e tarifas podem mudar e dependem de uso/região.

@@ -10,6 +10,7 @@ import '@ionic/react/css/text-alignment.css'
 import '@ionic/react/css/flex-utils.css'
 import '@ionic/react/css/display.css'
 import { AppProviders } from './app/AppProviders'
+import { CloudSyncBootstrap } from './app/CloudSyncBootstrap'
 import { AppRoutes } from './app/routes'
 import { databaseService } from './database/databaseService'
 import { useAppStore } from './store/appStore'
@@ -39,6 +40,7 @@ function App() {
   return (
     <IonApp>
       <AppProviders>
+        <CloudSyncBootstrap databaseReady={databaseReady} />
         <IonLoading isOpen={!databaseError && !databaseReady} message="Preparando banco local..." />
         {databaseError
           ? <div className="database-error">{databaseError}</div>

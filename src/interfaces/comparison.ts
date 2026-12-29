@@ -3,6 +3,7 @@ import type { CatalogCard } from './card'
 export interface ComparisonCard {
   id: string
   source: CatalogCard['source']
+  language?: string
   name: string
   localNumber: string
   setName?: string

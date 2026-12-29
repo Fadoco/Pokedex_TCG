@@ -1,0 +1,231 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  IonButton,
+  IonCheckbox,
+  IonContent,
+  IonHeader,
+  IonInput,
+  IonPage,
+  IonSelect,
+  IonSelectOption,
+  IonTextarea,
+  IonTitle,
+  IonToolbar,
+} from '@ionic/react'
+import { useNavigate } from 'react-router-dom'
+import type { CollectorProfile } from '../interfaces/collector'
+import { defaultCollectorProfile } from '../interfaces/collector'
+import { collectorProfileService } from '../services/collectorProfileService'
+import { profileMediaService } from '../services/profileMediaService'
+import { favoritesService } from '../services/favoritesService'
+import { collectionService } from '../services/collectionService'
+import { shareService } from '../services/shareService'
+import { accountService } from '../services/firebase/firebaseClient'
+import { cloudShareService } from '../services/firebase/cloudShareService'
+import { AccountCloudPanel } from '../components/AccountCloudPanel'
+import type { User } from 'firebase/auth'
+
+const visibilityFields: Array<{ key: keyof CollectorProfile['visibility']; label: string }> = [
+  { key: 'name', label: 'Nome' },
+  { key: 'nickname', label: 'Nickname' },
+  { key: 'bio', label: 'Biografia' },
+  { key: 'favoritePokemon', label: 'Pokémon favorito' },
+  { key: 'favoriteCard', label: 'Carta favorita' },
+  { key: 'collection', label: 'Cartas da coleção (nome, idioma, raridade e quantidade)' },
+  { key: 'stats', label: 'Estatísticas da coleção' },
+]
+
+export function ProfilePage() {
+  const avatarInput = useRef<HTMLInputElement>(null)
+  const coverInput = useRef<HTMLInputElement>(null)
+  const [profileDraft, setProfileDraft] = useState<CollectorProfile | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [shareError, setShareError] = useState<string | null>(null)
+  const [accountUser, setAccountUser] = useState<User | null>(null)
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const profileQuery = useQuery({ queryKey: ['collector-profile'], queryFn: () => collectorProfileService.get() })
+  const profile = profileDraft ?? profileQuery.data ?? defaultCollectorProfile
+  const setProfile = (next: CollectorProfile | ((current: CollectorProfile) => CollectorProfile)) => {
+    setProfileDraft((current) => typeof next === 'function'
+      ? next(current ?? profileQuery.data ?? defaultCollectorProfile)
+      : next)
+  }
+  const favoritesQuery = useQuery({ queryKey: ['favorites'], queryFn: () => favoritesService.list() })
+  const collectionQuery = useQuery({ queryKey: ['user-collection'], queryFn: () => collectionService.list() })
+  const avatarQuery = useQuery({
+    queryKey: ['profile-media', 'avatar'],
+    queryFn: () => profileMediaService.getUrl('avatar'),
+    staleTime: Infinity,
+  })
+  const coverQuery = useQuery({
+    queryKey: ['profile-media', 'cover'],
+    queryFn: () => profileMediaService.getUrl('cover'),
+    staleTime: Infinity,
+  })
+  const saveMutation = useMutation({
+    mutationFn: async () => collectorProfileService.save(profile),
+    onSuccess: (saved) => {
+      setProfile(saved)
+      setMessage('Perfil salvo neste dispositivo.')
+      setError(null)
+    },
+    onError: (caught: Error) => setError(caught.message),
+  })
+  const mediaMutation = useMutation({
+    mutationFn: async ({ key, file }: { key: 'avatar' | 'cover'; file: File }) => profileMediaService.save(key, file),
+    onSuccess: async (_result, variables) => {
+      await queryClient.invalidateQueries({ queryKey: ['profile-media', variables.key] })
+      setError(null)
+      setMessage('Imagem atualizada neste dispositivo.')
+    },
+    onError: (caught: Error) => setError(caught.message),
+  })
+  const shareMutation = useMutation({
+    mutationFn: async () => {
+      const user = accountService.currentUser()
+      if (!user?.emailVerified) throw new Error('Entre e confirme o email para criar um link revogável.')
+      const saved = await collectorProfileService.save(profile)
+      const items = await collectionService.list()
+      const snapshot = shareService.createProfileSnapshot(saved, items)
+      const link = await cloudShareService.create(snapshot, 'Meu perfil CardDex')
+      window.dispatchEvent(new Event('pokedex:shares-changed'))
+      await shareService.shareLink(link, 'Meu perfil CardDex')
+    },
+    onSuccess: () => {
+      setShareError(null)
+      setMessage('Link do perfil compartilhado.')
+    },
+    onError: (caught: Error) => setShareError(caught.message),
+  })
+  const isReadyToShare = useMemo(
+    () => Object.values(profile.visibility).some(Boolean),
+    [profile.visibility],
+  )
+
+  useEffect(() => accountService.subscribe(setAccountUser, (caught) => setShareError(caught.message)), [])
+
+  const update = (patch: Partial<CollectorProfile>) => setProfile((current) => ({ ...current, ...patch }))
+  const updateVisibility = (key: keyof CollectorProfile['visibility'], checked: boolean) => {
+    setProfile((current) => ({ ...current, visibility: { ...current.visibility, [key]: checked } }))
+  }
+  const selectFavorite = (key: string) => {
+    const favorite = favoritesQuery.data?.find((item) => item.key === key)
+    update({
+      favoriteCard: favorite ? {
+        key: favorite.key,
+        cardId: favorite.cardId,
+        source: favorite.source,
+        language: favorite.language,
+        name: favorite.name,
+        imageSmall: favorite.imageSmall,
+        setName: favorite.setName,
+        localNumber: favorite.localNumber,
+      } : undefined,
+    })
+  }
+  const handleMedia = (key: 'avatar' | 'cover', file?: File) => {
+    if (file) mediaMutation.mutate({ key, file })
+  }
+
+  return (
+    <IonPage>
+      <IonHeader><IonToolbar><IonTitle>Perfil do colecionador</IonTitle></IonToolbar></IonHeader>
+      <IonContent className="ion-padding">
+        <section className="profile-hero" style={coverQuery.data ? { backgroundImage: `linear-gradient(180deg,rgba(8,10,14,.08),rgba(8,10,14,.88)),url("${coverQuery.data}")` } : undefined}>
+          <input ref={coverInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => handleMedia('cover', event.currentTarget.files?.[0])} />
+          <button type="button" className="profile-cover-action" onClick={() => coverInput.current?.click()}>Adicionar capa</button>
+          <div className="profile-identity">
+            <input ref={avatarInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => handleMedia('avatar', event.currentTarget.files?.[0])} />
+            <button type="button" className="profile-avatar" onClick={() => avatarInput.current?.click()} aria-label="Alterar foto do perfil">
+              {avatarQuery.data ? <img src={avatarQuery.data} alt="Foto do perfil" /> : <span>{profile.name.trim().charAt(0).toUpperCase() || '✦'}</span>}
+            </button>
+            <div>
+              <span className="eyebrow">COLECIONADOR</span>
+              <h1>{profile.name || 'Seu perfil CardDex'}</h1>
+              <p>{profile.nickname ? `@${profile.nickname.replace(/^@+/, '')}` : 'Personalize sua identidade de colecionador'}</p>
+            </div>
+          </div>
+          <p className="profile-media-note">Foto e capa ficam armazenadas apenas neste dispositivo.</p>
+        </section>
+
+        <section className="profile-form-panel">
+          <div className="profile-section-heading">
+            <div><span className="eyebrow">SUA IDENTIDADE</span><h2>Sobre você</h2></div>
+          </div>
+          <p className="profile-edit-hint">A prévia acima acompanha suas alterações. Foto, capa e identidade ficam neste dispositivo até você escolher o que compartilhar.</p>
+          {profileQuery.isLoading && <p className="source-note">Carregando perfil salvo...</p>}
+          {profileQuery.isError && <p className="form-error" role="alert">{profileQuery.error.message}</p>}
+          <div className="profile-field-grid">
+            <div className="profile-field-group">
+              <h3>Identidade</h3>
+              <IonInput disabled={profileQuery.isLoading} label="Nome" maxlength={80} value={profile.name} onIonInput={(event) => update({ name: String(event.detail.value ?? '') })} />
+              <IonInput disabled={profileQuery.isLoading} label="Nickname" maxlength={32} placeholder="ex.: treinador123" value={profile.nickname} onIonInput={(event) => update({ nickname: String(event.detail.value ?? '') })} />
+              <IonTextarea disabled={profileQuery.isLoading} label="Biografia" maxlength={500} autoGrow value={profile.bio} onIonInput={(event) => update({ bio: String(event.detail.value ?? '') })} />
+            </div>
+            <div className="profile-field-group">
+              <h3>Seu álbum</h3>
+              <IonInput disabled={profileQuery.isLoading} label="Pokémon favorito" maxlength={80} value={profile.favoritePokemon} onIonInput={(event) => update({ favoritePokemon: String(event.detail.value ?? '') })} />
+              <IonInput disabled={profileQuery.isLoading} label="Início da coleção" type="date" value={profile.startedAt ?? ''} onIonInput={(event) => update({ startedAt: String(event.detail.value ?? '') || undefined })} />
+              <IonSelect disabled={profileQuery.isLoading} label="Carta favorita" interface="popover" value={profile.favoriteCard?.key ?? ''} onIonChange={(event) => selectFavorite(String(event.detail.value ?? ''))}>
+                <IonSelectOption value="">Nenhuma selecionada</IonSelectOption>
+                {(favoritesQuery.data ?? []).map((favorite) => (
+                  <IonSelectOption key={favorite.key} value={favorite.key}>{favorite.name} · {favorite.localNumber} · {favorite.language}</IonSelectOption>
+                ))}
+              </IonSelect>
+              {!favoritesQuery.data?.length && <IonButton fill="clear" onClick={() => navigate('/favorites')}>Escolha cartas nos favoritos</IonButton>}
+            </div>
+          </div>
+          <IonButton expand="block" onClick={() => saveMutation.mutate()} disabled={profileQuery.isLoading || saveMutation.isPending}>
+            {saveMutation.isPending ? 'Salvando...' : 'Salvar perfil'}
+          </IonButton>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {message && <p className="success-note" role="status">{message}</p>}
+          {mediaMutation.isError && <p className="form-error" role="alert">{mediaMutation.error.message}</p>}
+        </section>
+
+        <AccountCloudPanel onUserChange={setAccountUser} />
+
+        <section className="profile-form-panel">
+          <div className="profile-section-heading">
+            <div><span className="eyebrow">VOCÊ ESCOLHE</span><h2>O que pode ser compartilhado?</h2></div>
+          </div>
+          <p className="source-note">Nada é público automaticamente. O link revogável contém somente os campos marcados e um snapshot, expira em 30 dias e pode ser copiado ou revogado na seção Conta e Nuvem. Revogar impede novos acessos pelo link, mas não apaga cópias já feitas. Custos, notas e local de armazenamento não são compartilhados.</p>
+          <div className="profile-visibility-list">
+            {visibilityFields.map((field) => (
+              <IonCheckbox
+                key={field.key}
+                checked={profile.visibility[field.key]}
+                disabled={profileQuery.isLoading}
+                labelPlacement="end"
+                onIonChange={(event) => updateVisibility(field.key, event.detail.checked)}
+              >
+                {field.label}
+              </IonCheckbox>
+            ))}
+          </div>
+          <IonButton
+            expand="block"
+            fill="outline"
+            disabled={profileQuery.isLoading || !isReadyToShare || shareMutation.isPending || !accountUser?.emailVerified || !shareService.canCreatePublicLink()}
+            onClick={() => shareMutation.mutate()}
+          >
+            {shareMutation.isPending ? 'Preparando link...' : 'Criar link revogável'}
+          </IonButton>
+          {!accountUser?.emailVerified && <p className="source-note">Entre em uma conta verificada para criar e revogar links de perfil.</p>}
+          {!shareService.canCreatePublicLink() && <p className="source-note">Para links acessíveis a amigos, publique primeiro o app em um endereço HTTPS público.</p>}
+          {shareError && <p className="form-error" role="alert">{shareError}</p>}
+        </section>
+
+        <section className="profile-stats-strip">
+          <article><strong>{collectionQuery.data?.reduce((sum, item) => sum + item.quantity, 0).toLocaleString('pt-BR') ?? '0'}</strong><span>Cartas no álbum</span></article>
+          <article><strong>{favoritesQuery.data?.length.toLocaleString('pt-BR') ?? '0'}</strong><span>Favoritas</span></article>
+          <article><strong>{collectionQuery.data?.length.toLocaleString('pt-BR') ?? '0'}</strong><span>Impressões diferentes</span></article>
+        </section>
+        <IonButton fill="clear" onClick={() => navigate('/settings')}>Ajustes do aplicativo</IonButton>
+      </IonContent>
+    </IonPage>
+  )
+}

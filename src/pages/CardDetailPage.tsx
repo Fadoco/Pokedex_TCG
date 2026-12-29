@@ -28,7 +28,8 @@ import { cardImageService } from '../services/cardImageService'
 import { priceHistoryService } from '../services/priceHistoryService'
 import { favoritesService } from '../services/favoritesService'
 import { CardArtwork } from '../components/CardArtwork'
-import { isCatalogLanguage } from '../interfaces/catalogLanguage'
+import { catalogLanguages, isCatalogLanguage } from '../interfaces/catalogLanguage'
+import { shareService } from '../services/shareService'
 import { useAppStore } from '../store/appStore'
 
 type DetailParams = {
@@ -164,6 +165,7 @@ export function CardDetailPage() {
   const language = requestedLanguage && isCatalogLanguage(requestedLanguage) ? requestedLanguage : catalogLanguage
   const [imageOpen, setImageOpen] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [shareError, setShareError] = useState<string | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const [collectionOpen, setCollectionOpen] = useState(false)
   const [quantity, setQuantity] = useState('1')
@@ -183,13 +185,21 @@ export function CardDetailPage() {
   })
 
   const card = detailQuery.data
+  const printingsQuery = useQuery({
+    queryKey: ['card-printings', source, id],
+    queryFn: () => cardCatalogService.getPrintings(source, id),
+  })
+  const printings = [
+    ...(printingsQuery.data ?? []),
+    ...(card ? [card] : []),
+  ].filter((printing, index, all) => all.findIndex((entry) => entry.language === printing.language) === index)
   const collectionQuery = useQuery({
     queryKey: ['user-collection'],
     queryFn: () => collectionService.list(),
   })
   const imageQuery = useQuery({
-    queryKey: ['card-image', source, id],
-    queryFn: () => cardImageService.getUrl(source, id),
+    queryKey: ['card-image', source, language, id],
+    queryFn: () => cardImageService.getUrl(source, id, language),
     staleTime: Infinity,
   })
   const comparisonQuery = useQuery({
@@ -211,6 +221,8 @@ export function CardDetailPage() {
         imageSmall: card.imageSmall,
         setName: card.setName,
         cardNumber: card.localNumber,
+        rarity: card.rarity,
+        category: card.category,
         quantity: Number(quantity),
         condition,
         finish,
@@ -227,18 +239,18 @@ export function CardDetailPage() {
     },
   })
   const imageMutation = useMutation({
-    mutationFn: async (file: File) => cardImageService.save(source, id, file),
+    mutationFn: async (file: File) => cardImageService.save(source, id, file, language),
     onSuccess: async () => {
       setImageError(null)
-      await queryClient.invalidateQueries({ queryKey: ['card-image', source, id] })
+      await queryClient.invalidateQueries({ queryKey: ['card-image', source, language, id] })
     },
     onError: (error: Error) => setImageError(error.message),
   })
   const removeImageMutation = useMutation({
-    mutationFn: async () => cardImageService.remove(source, id),
+    mutationFn: async () => cardImageService.remove(source, id, language),
     onSuccess: async () => {
       setImageError(null)
-      await queryClient.invalidateQueries({ queryKey: ['card-image', source, id] })
+      await queryClient.invalidateQueries({ queryKey: ['card-image', source, language, id] })
     },
     onError: (error: Error) => setImageError(error.message),
   })
@@ -257,9 +269,11 @@ export function CardDetailPage() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
   })
-  const collectionKey = card ? collectionService.getKey(card.source, card.id) : ''
+  const collectionKey = card ? collectionService.getKey(card.source, card.id, card.language) : ''
   const isInCollection = collectionQuery.data?.some((item) => item.key === collectionKey) ?? false
-  const isCompared = comparisonQuery.data?.some((item) => item.source === card?.source && item.id === card?.id) ?? false
+  const isCompared = comparisonQuery.data?.some((item) => (
+    item.source === card?.source && item.id === card?.id && (item.language ?? 'en') === card?.language
+  )) ?? false
   const isFavorite = favoritesQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
   const customImageUrl = imageQuery.data
   const openCollectionForm = () => {
@@ -277,9 +291,15 @@ export function CardDetailPage() {
 
   const shareCard = async () => {
     if (!card) return
-    const text = `${card.name} - ${card.setName ?? 'Colecao nao informada'} - Carta ${card.localNumber}`
-    if (navigator.share) await navigator.share({ title: card.name, text })
-    else await navigator.clipboard?.writeText(text)
+    try {
+      const link = shareService.createLink(shareService.createCardSnapshot(card))
+      await shareService.shareLink(link, card.name)
+      setShareError(null)
+    } catch (caught) {
+      if (!(caught instanceof Error && caught.name === 'AbortError')) {
+        setShareError(caught instanceof Error ? caught.message : 'Falha ao compartilhar esta carta')
+      }
+    }
   }
 
   return (
@@ -306,12 +326,13 @@ export function CardDetailPage() {
             <section className="detail-image-column">
               {customImageUrl || card.imageLarge ? (
                 <button className="detail-image-button" type="button" onClick={() => setImageOpen(true)} aria-label="Ampliar imagem da carta">
-                  <CardArtwork source={card.source} cardId={card.id} fallbackUrl={card.imageLarge} alt={card.name} />
+                  <CardArtwork source={card.source} cardId={card.id} language={card.language} fallbackUrl={card.imageLarge} alt={card.name} />
                 </button>
               ) : (
                 <CardArtwork
                   source={card.source}
                   cardId={card.id}
+                  language={card.language}
                   fallbackUrl={card.imageLarge}
                   alt={card.name}
                   placeholderClassName="detail-image-placeholder"
@@ -357,7 +378,9 @@ export function CardDetailPage() {
                 {isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
               </IonButton>
               {favoriteMutation.isError && <p className="form-error">{favoriteMutation.error.message}</p>}
-              <IonButton expand="block" fill="outline" onClick={shareCard}>Compartilhar carta</IonButton>
+              <IonButton expand="block" fill="outline" disabled={!shareService.canCreatePublicLink()} onClick={() => void shareCard()}>Compartilhar carta</IonButton>
+              {!shareService.canCreatePublicLink() && <p className="source-note">Publique o CardDex para gerar um link que seus amigos possam abrir.</p>}
+              {shareError && <p className="form-error">{shareError}</p>}
               <IonButton expand="block" onClick={openCollectionForm}>
                 {isInCollection ? 'Editar na minha colecao' : 'Adicionar a minha colecao'}
               </IonButton>
@@ -384,6 +407,30 @@ export function CardDetailPage() {
                 </div>
                 {card.hp !== undefined && <span className="hp-badge">{card.hp} HP</span>}
               </header>
+
+              {printings.length > 1 && (
+                <section className="printing-switcher" aria-label="Versões de idioma desta carta">
+                  <IonSelect
+                    label="Impressão / idioma"
+                    interface="popover"
+                    value={card.language}
+                    onIonChange={(event) => {
+                      const selectedLanguage = event.detail.value
+                      if (printings.some((printing) => printing.language === selectedLanguage)) {
+                        navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${selectedLanguage}`)
+                      }
+                    }}
+                  >
+                    {printings.map((printing) => (
+                      <IonSelectOption key={printing.language} value={printing.language}>
+                        {catalogLanguages.find((entry) => entry.code === printing.language)?.name ?? printing.language}
+                        {printing.name !== card.name ? ` · ${printing.name}` : ''}
+                      </IonSelectOption>
+                    ))}
+                  </IonSelect>
+                  <p className="source-note">Cada versão preserva nome, arte, coleção, número, raridade e ID publicados pela fonte.</p>
+                </section>
+              )}
 
               {card.description && <p className="detail-description">{card.description}</p>}
 

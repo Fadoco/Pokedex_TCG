@@ -1,0 +1,113 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verifiedAccount() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function owns(uid) {
+      return verifiedAccount() && request.auth.uid == uid;
+    }
+
+    match /userSettings/{uid} {
+      allow read: if owns(uid);
+      allow create, update: if owns(uid)
+        && request.resource.data.keys().hasOnly(['inviteCode'])
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.size() == 32;
+      allow delete: if owns(uid);
+    }
+
+    match /inviteCodes/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if verifiedAccount()
+        && code.size() == 32
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt is string;
+      allow update: if verifiedAccount()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['createdAt']);
+      allow delete: if verifiedAccount() && resource.data.uid == request.auth.uid;
+    }
+
+    match /friendRequests/{requestId} {
+      allow read: if verifiedAccount()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if verifiedAccount()
+        && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'inviteCode', 'status', 'createdAt'])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.size() == 32
+        && get(/databases/$(database)/documents/inviteCodes/$(request.resource.data.inviteCode)).data.uid
+          == request.resource.data.toUid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is string;
+      allow update: if verifiedAccount()
+        && resource.data.toUid == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['accepted', 'rejected'];
+      allow delete: if verifiedAccount()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+    }
+
+    match /users/{uid}/collection/{itemKey} {
+      allow read: if owns(uid);
+      allow create, update: if owns(uid)
+        && request.resource.data.keys().hasOnly(['ownerId', 'key', 'updatedAt', 'deleted', 'item'])
+        && request.resource.data.ownerId == uid
+        && request.resource.data.key is string
+        && request.resource.data.key.size() <= 300
+        && request.resource.data.updatedAt is string
+        && request.resource.data.deleted is bool
+        && (request.resource.data.deleted == true
+          || (request.resource.data.item is map
+            && request.resource.data.item.keys().hasOnly([
+              'key', 'cardId', 'source', 'language', 'name', 'imageSmall', 'setName', 'cardNumber',
+              'rarity', 'category', 'quantity', 'condition', 'finish', 'acquiredAt', 'purchasePrice',
+              'purchaseCurrency', 'storageLocation', 'notes', 'updatedAt'
+            ])
+            && request.resource.data.item.key == request.resource.data.key
+            && request.resource.data.item.source in ['tcgdex', 'pokemon-tcg']
+            && request.resource.data.item.name is string
+            && request.resource.data.item.name.size() <= 200
+            && request.resource.data.item.quantity is int
+            && request.resource.data.item.quantity > 0));
+      allow delete: if false;
+    }
+
+    match /shares/{shareId} {
+      allow get: if (verifiedAccount() && resource.data.ownerId == request.auth.uid)
+        || (resource.data.active == true && resource.data.expiresAt > request.time);
+      allow list: if verifiedAccount() && resource.data.ownerId == request.auth.uid;
+      allow create: if verifiedAccount()
+        && request.resource.data.keys().hasOnly(['ownerId', 'title', 'active', 'createdAt', 'expiresAt', 'snapshot'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.active == true
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(30, 'd')
+        && request.resource.data.snapshot is map
+        && request.resource.data.snapshot.version == 1;
+      allow update: if verifiedAccount()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active == false;
+      allow delete: if verifiedAccount() && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

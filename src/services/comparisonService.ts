@@ -16,6 +16,7 @@ function normalizeCard(card: CatalogCard): ComparisonCard {
   return {
     id: card.id,
     source: card.source,
+    language: card.language,
     name: card.name,
     localNumber: card.localNumber,
     setName: card.setName,
@@ -37,8 +38,8 @@ export const comparisonService = {
 
   add(card: CatalogCard) {
     const cards = readCards()
-    const key = `${card.source}:${card.id}`
-    if (cards.some((item) => `${item.source}:${item.id}` === key)) return cards
+    const key = `${card.source}:${card.language}:${card.id}`
+    if (cards.some((item) => `${item.source}:${item.language ?? 'en'}:${item.id}` === key)) return cards
     if (cards.length >= MAX_COMPARISON_CARDS) {
       throw new Error(`O comparador aceita ate ${MAX_COMPARISON_CARDS} cartas`)
     }
@@ -47,8 +48,8 @@ export const comparisonService = {
     return cards
   },
 
-  remove(source: CatalogCard['source'], id: string) {
-    const cards = readCards().filter((card) => card.source !== source || card.id !== id)
+  remove(source: CatalogCard['source'], id: string, language = 'en') {
+    const cards = readCards().filter((card) => card.source !== source || card.id !== id || (card.language ?? 'en') !== language)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cards))
     return cards
   },

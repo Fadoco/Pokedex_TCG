@@ -17,7 +17,7 @@ export function SettingsPage() {
         <IonList inset>
           <IonItem>
             <IonSelect
-              label="Idioma do catálogo"
+              label="Idioma inicial do scanner"
               interface="popover"
               value={catalogLanguage}
               onIonChange={(event) => {

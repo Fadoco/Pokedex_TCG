@@ -1,8 +1,8 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { IonContent, IonIcon, IonLabel, IonPage, IonRouterOutlet, IonSpinner, IonTabBar, IonTabButton, IonTabs } from '@ionic/react'
 import { IonReactRouter } from '@ionic/react-router'
-import { Navigate, Route } from 'react-router-dom'
-import { albumsOutline, heartOutline, homeOutline, scanOutline, searchOutline, settingsOutline } from 'ionicons/icons'
+import { Navigate, Route, useSearchParams } from 'react-router-dom'
+import { albumsOutline, compassOutline, homeOutline, personOutline, searchOutline } from 'ionicons/icons'
 
 const HomePage = lazy(() => import('../pages/HomePage').then((module) => ({ default: module.HomePage })))
 const CatalogPage = lazy(() => import('../pages/CatalogPage').then((module) => ({ default: module.CatalogPage })))
@@ -12,6 +12,9 @@ const SettingsPage = lazy(() => import('../pages/SettingsPage').then((module) =>
 const CardDetailPage = lazy(() => import('../pages/CardDetailPage').then((module) => ({ default: module.CardDetailPage })))
 const ComparePage = lazy(() => import('../pages/ComparePage').then((module) => ({ default: module.ComparePage })))
 const ScannerPage = lazy(() => import('../pages/ScannerPage').then((module) => ({ default: module.ScannerPage })))
+const DiscoverPage = lazy(() => import('../pages/DiscoverPage').then((module) => ({ default: module.DiscoverPage })))
+const ProfilePage = lazy(() => import('../pages/ProfilePage').then((module) => ({ default: module.ProfilePage })))
+const SharePage = lazy(() => import('../pages/SharePage').then((module) => ({ default: module.SharePage })))
 
 function PageLoader() {
   return (
@@ -23,6 +26,17 @@ function PageLoader() {
 
 function lazyElement(page: ReactNode) {
   return <Suspense fallback={<PageLoader />}>{page}</Suspense>
+}
+
+function RootRedirect() {
+  const [searchParams] = useSearchParams()
+  const shareId = searchParams.get('shareId')
+  const share = searchParams.get('share')
+  return shareId
+    ? <Navigate to={`/share?shareId=${encodeURIComponent(shareId)}`} replace />
+    : share
+    ? <Navigate to={`/share?share=${encodeURIComponent(share)}`} replace />
+    : <Navigate to="/home" replace />
 }
 
 export function AppRoutes() {
@@ -38,7 +52,10 @@ export function AppRoutes() {
           <Route path="/collection" element={lazyElement(<CollectionPage />)} />
           <Route path="/favorites" element={lazyElement(<FavoritesPage />)} />
           <Route path="/settings" element={lazyElement(<SettingsPage />)} />
-          <Route path="/" element={<Navigate to="/home" replace />} />
+          <Route path="/discover" element={lazyElement(<DiscoverPage />)} />
+          <Route path="/profile" element={lazyElement(<ProfilePage />)} />
+          <Route path="/share" element={lazyElement(<SharePage />)} />
+          <Route path="/" element={<RootRedirect />} />
         </IonRouterOutlet>
 
         <IonTabBar slot="bottom">
@@ -50,21 +67,17 @@ export function AppRoutes() {
             <IonIcon icon={searchOutline} />
             <IonLabel>Catalogo</IonLabel>
           </IonTabButton>
-          <IonTabButton tab="scan" href="/scan">
-            <IonIcon icon={scanOutline} />
-            <IonLabel>Ler carta</IonLabel>
-          </IonTabButton>
           <IonTabButton tab="collection" href="/collection">
             <IonIcon icon={albumsOutline} />
             <IonLabel>Colecao</IonLabel>
           </IonTabButton>
-          <IonTabButton tab="favorites" href="/favorites">
-            <IonIcon icon={heartOutline} />
-            <IonLabel>Favoritos</IonLabel>
+          <IonTabButton tab="discover" href="/discover">
+            <IonIcon icon={compassOutline} />
+            <IonLabel>Descobrir</IonLabel>
           </IonTabButton>
-          <IonTabButton tab="settings" href="/settings">
-            <IonIcon icon={settingsOutline} />
-            <IonLabel>Ajustes</IonLabel>
+          <IonTabButton tab="profile" href="/profile">
+            <IonIcon icon={personOutline} />
+            <IonLabel>Perfil</IonLabel>
           </IonTabButton>
         </IonTabBar>
       </IonTabs>

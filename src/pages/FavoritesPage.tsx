@@ -45,6 +45,7 @@ export function FavoritesPage() {
                   <CardArtwork
                     source={favorite.source}
                     cardId={favorite.cardId}
+                    language={favorite.language}
                     fallbackUrl={favorite.imageSmall}
                     alt={favorite.name}
                     placeholderClassName="favorite-card-placeholder"

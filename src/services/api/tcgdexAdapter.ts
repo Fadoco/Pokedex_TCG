@@ -1,6 +1,6 @@
 import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
 import type { CatalogLanguage } from '../../interfaces/catalogLanguage'
-import type { CardApiAdapter } from './types'
+import type { CardApiAdapter, CatalogSyncResult } from './types'
 
 interface TcgDexBriefCard {
   id: string
@@ -43,6 +43,10 @@ function isBriefCard(value: unknown): value is TcgDexBriefCard {
 
 const BASE_URL = 'https://api.tcgdex.net/v2'
 
+function catalogUrl(language: CatalogLanguage) {
+  return import.meta.env.PROD ? `/api/tcgdex/${language}/cards` : `${BASE_URL}/${language}/cards`
+}
+
 export class TcgDexAdapter implements CardApiAdapter {
   readonly source = 'tcgdex' as const
   private readonly catalogs = new Map<CatalogLanguage, Promise<TcgDexBriefCard[]>>()
@@ -77,11 +81,32 @@ export class TcgDexAdapter implements CardApiAdapter {
     return cards.map((card) => this.normalizeBriefCard(card, language))
   }
 
+  async syncCatalog(language: CatalogLanguage, etag?: string): Promise<CatalogSyncResult> {
+    const headers = new Headers()
+    if (etag && import.meta.env.PROD) headers.set('If-None-Match', etag)
+    const response = await fetch(catalogUrl(language), { headers, cache: 'no-store' })
+    if (response.status === 304) {
+      return { cards: [], etag: response.headers.get('ETag') ?? etag, notModified: true }
+    }
+    if (!response.ok) throw new Error(`TCGdex respondeu com status ${response.status}`)
+    const values: unknown = await response.json()
+    if (!Array.isArray(values) || !values.every(isBriefCard)) {
+      throw new Error('TCGdex retornou um catalogo em formato invalido')
+    }
+    const cards = values as TcgDexBriefCard[]
+    this.catalogs.set(language, Promise.resolve(cards))
+    return {
+      cards: cards.map((card) => this.normalizeBriefCard(card, language)),
+      etag: response.headers.get('ETag') ?? undefined,
+      notModified: false,
+    }
+  }
+
   private loadBriefCards(language: CatalogLanguage) {
     const cached = this.catalogs.get(language)
     if (cached) return cached
 
-    const request = fetch(`${BASE_URL}/${language}/cards`)
+    const request = fetch(catalogUrl(language))
       .then(async (response) => {
         if (!response.ok) throw new Error(`TCGdex respondeu com status ${response.status}`)
         const cards: unknown = await response.json()
@@ -115,6 +140,7 @@ export class TcgDexAdapter implements CardApiAdapter {
   private normalizeBriefCard(card: TcgDexBriefCard, language: CatalogLanguage = 'en'): CatalogCard {
     return {
       id: card.id,
+      originalName: card.name,
       name: card.name,
       localNumber: card.localId,
       language,
@@ -137,6 +163,7 @@ export class TcgDexAdapter implements CardApiAdapter {
   private normalizeDetailCard(card: TcgDexCardDetail, language: CatalogLanguage = 'en'): CatalogCard {
     return {
       id: card.id,
+      originalName: card.name,
       name: card.name,
       localNumber: card.localId,
       rarity: card.rarity,

@@ -1,0 +1,84 @@
+type ProfileMediaKey = 'avatar' | 'cover'
+
+interface StoredProfileMedia {
+  key: ProfileMediaKey
+  blob: Blob
+  contentType: string
+  savedAt: string
+}
+
+const DATABASE_NAME = 'pokedex-tcg'
+const STORE_NAME = 'profile-media'
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const objectUrls = new Map<ProfileMediaKey, string>()
+
+class ProfileMediaService {
+  private databasePromise: Promise<IDBDatabase> | null = null
+
+  private openDatabase() {
+    if (!this.databasePromise) {
+      this.databasePromise = new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(DATABASE_NAME, 7)
+        request.onsuccess = () => {
+          request.result.onversionchange = () => request.result.close()
+          resolve(request.result)
+        }
+        request.onerror = () => reject(request.error)
+        request.onblocked = () => reject(new Error('Feche outras abas do CardDex para atualizar as imagens do perfil'))
+      })
+    }
+    return this.databasePromise
+  }
+
+  async getUrl(key: ProfileMediaKey): Promise<string | null> {
+    const existing = objectUrls.get(key)
+    if (existing) return existing
+    const database = await this.openDatabase()
+    const media = await new Promise<StoredProfileMedia | undefined>((resolve, reject) => {
+      const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key)
+      request.onsuccess = () => resolve(request.result as StoredProfileMedia | undefined)
+      request.onerror = () => reject(request.error)
+    })
+    if (!media) return null
+    const url = URL.createObjectURL(media.blob)
+    objectUrls.set(key, url)
+    return url
+  }
+
+  async save(key: ProfileMediaKey, file: File): Promise<void> {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      throw new Error('Use uma imagem JPG, PNG ou WebP')
+    }
+    if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+      throw new Error('A imagem de perfil deve ter entre 1 byte e 5 MB')
+    }
+    const database = await this.openDatabase()
+    const media: StoredProfileMedia = { key, blob: file, contentType: file.type, savedAt: new Date().toISOString() }
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite')
+      transaction.objectStore(STORE_NAME).put(media)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Salvamento da imagem foi cancelado'))
+    })
+    const previousUrl = objectUrls.get(key)
+    if (previousUrl) URL.revokeObjectURL(previousUrl)
+    objectUrls.set(key, URL.createObjectURL(file))
+  }
+
+  async remove(key: ProfileMediaKey): Promise<void> {
+    const database = await this.openDatabase()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite')
+      transaction.objectStore(STORE_NAME).delete(key)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Remocao da imagem foi cancelada'))
+    })
+    const previousUrl = objectUrls.get(key)
+    if (previousUrl) URL.revokeObjectURL(previousUrl)
+    objectUrls.delete(key)
+  }
+}
+
+export const profileMediaService = new ProfileMediaService()

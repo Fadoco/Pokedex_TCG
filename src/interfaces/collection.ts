@@ -11,6 +11,8 @@ export interface UserCollectionItem {
   imageSmall?: string
   setName?: string
   cardNumber: string
+  rarity?: string
+  category?: string
   quantity: number
   condition: CardCondition
   finish: string
@@ -20,4 +22,11 @@ export interface UserCollectionItem {
   storageLocation?: string
   notes?: string
   updatedAt: string
+}
+
+export interface CollectionSyncChange {
+  key: string
+  updatedAt: string
+  deleted: boolean
+  item?: UserCollectionItem
 }

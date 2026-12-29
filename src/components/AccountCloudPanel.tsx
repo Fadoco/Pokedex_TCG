@@ -1,0 +1,382 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  IonAlert,
+  IonButton,
+  IonCheckbox,
+  IonInput,
+  IonItem,
+  IonList,
+  IonSpinner,
+} from '@ionic/react'
+import type { User } from 'firebase/auth'
+import { accountService, isFirebaseConfigured } from '../services/firebase/firebaseClient'
+import { collectionSyncService, type CloudSyncStatus } from '../services/firebase/collectionSyncService'
+import { cloudShareService, type CloudShare } from '../services/firebase/cloudShareService'
+import { friendService, type FriendRequest } from '../services/firebase/friendService'
+
+const syncPreferenceKey = (uid: string) => `pokedex:cloud-sync:enabled:${uid}`
+
+function messageFrom(error: unknown) {
+  return error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
+}
+
+function shortUid(uid: string) {
+  return `${uid.slice(0, 7)}…${uid.slice(-4)}`
+}
+
+export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User | null) => void }) {
+  const queryClient = useQueryClient()
+  const [user, setUser] = useState<User | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
+  const [myInviteCode, setMyInviteCode] = useState('')
+  const [requests, setRequests] = useState<FriendRequest[]>([])
+  const [friends, setFriends] = useState<string[]>([])
+  const [shares, setShares] = useState<CloudShare[]>([])
+  const [syncEnabled, setSyncEnabled] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle')
+  const [syncMessage, setSyncMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [showSyncConsent, setShowSyncConsent] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+
+  const loadAccountData = useCallback(async (account: User) => {
+    if (!account.emailVerified) return
+    try {
+      const [code, incoming, accepted, ownShares] = await Promise.all([
+        friendService.ensureInviteCode(account.uid),
+        friendService.listIncomingRequests(account.uid),
+        friendService.listFriends(account.uid),
+        cloudShareService.listForOwner(account.uid),
+      ])
+      setMyInviteCode(code)
+      setRequests(incoming)
+      setFriends(accepted)
+      setShares(ownShares)
+    } catch (caught) {
+      setError(messageFrom(caught))
+    }
+  }, [])
+
+  const handleAuthUserChange = useCallback((nextUser: User | null) => {
+    setUser(nextUser)
+    onUserChange(nextUser)
+    setSyncEnabled(nextUser
+      ? localStorage.getItem(syncPreferenceKey(nextUser.uid)) === 'true'
+      : false)
+    setMyInviteCode('')
+    setRequests([])
+    setFriends([])
+    setShares([])
+    setSyncStatus('idle')
+    setSyncMessage('')
+    setAuthReady(true)
+    setError(null)
+    setMessage(null)
+    if (nextUser?.emailVerified) void loadAccountData(nextUser)
+  }, [loadAccountData, onUserChange])
+
+  const handleAuthError = useCallback((caught: Error) => {
+    setError(caught.message)
+    setAuthReady(true)
+  }, [])
+
+  useEffect(() => accountService.subscribe(handleAuthUserChange, handleAuthError), [
+    handleAuthError,
+    handleAuthUserChange,
+  ])
+
+  useEffect(() => {
+    const handleStatus = (event: Event) => {
+      const detail = (event as CustomEvent<{ status: CloudSyncStatus; message?: string }>).detail
+      if (!detail) return
+      setSyncStatus(detail.status)
+      setSyncMessage(detail.message ?? '')
+    }
+    window.addEventListener('pokedex:cloud-sync-status', handleStatus)
+    return () => window.removeEventListener('pokedex:cloud-sync-status', handleStatus)
+  }, [])
+
+  useEffect(() => {
+    if (!user?.emailVerified) return
+    const refresh = () => { void loadAccountData(user) }
+    window.addEventListener('pokedex:shares-changed', refresh)
+    return () => window.removeEventListener('pokedex:shares-changed', refresh)
+  }, [loadAccountData, user])
+
+  useEffect(() => {
+    if (user?.emailVerified && syncEnabled) {
+      collectionSyncService.start(user.uid, (status, detail) => {
+        setSyncStatus(status)
+        setSyncMessage(detail ?? '')
+      }, () => {
+        void queryClient.invalidateQueries({ queryKey: ['user-collection'] })
+        void queryClient.invalidateQueries({ queryKey: ['home-stats'] })
+      })
+    } else {
+      collectionSyncService.stop()
+    }
+  }, [queryClient, syncEnabled, user])
+
+  const run = async (operation: () => Promise<void>, successMessage?: string) => {
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      await operation()
+      if (successMessage) setMessage(successMessage)
+    } catch (caught) {
+      setError(messageFrom(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const refreshCommunity = async (account: User) => {
+    await loadAccountData(account)
+  }
+
+  const handleSignUp = () => run(async () => {
+    await accountService.createAccount(email, password)
+    setPassword('')
+  }, 'Conta criada. Verifique o email enviado antes de usar a nuvem ou os convites.')
+
+  const handleSignIn = () => run(async () => {
+    await accountService.signIn(email, password)
+    setPassword('')
+  }, 'Entrada realizada.')
+
+  const handleResetPassword = () => run(
+    () => accountService.sendPasswordReset(email),
+    'Se o email estiver cadastrado, você receberá instruções para redefinir a senha.',
+  )
+
+  const handleSignOut = () => run(async () => {
+    collectionSyncService.stop()
+    await accountService.logOut()
+  }, 'Você saiu da conta. A coleção local continua neste dispositivo.')
+
+  const enableSync = () => {
+    if (!user?.emailVerified) return
+    localStorage.setItem(syncPreferenceKey(user.uid), 'true')
+    localStorage.setItem('pokedex:cloud-sync:uid', user.uid)
+    setSyncEnabled(true)
+    setShowSyncConsent(false)
+  }
+
+  const disableSync = () => {
+    if (user) {
+      localStorage.setItem(syncPreferenceKey(user.uid), 'false')
+      if (localStorage.getItem('pokedex:cloud-sync:uid') === user.uid) {
+        localStorage.removeItem('pokedex:cloud-sync:uid')
+      }
+    }
+    setSyncEnabled(false)
+  }
+
+  const handleInvite = () => {
+    if (!user) return
+    void run(async () => {
+      await friendService.sendRequest(user.uid, inviteCode)
+      setInviteCode('')
+      await refreshCommunity(user)
+    }, 'Pedido enviado.')
+  }
+
+  const handleRequest = (request: FriendRequest, accept: boolean) => {
+    if (!user) return
+    void run(async () => {
+      await friendService.respondToRequest(user.uid, request.id, accept)
+      await refreshCommunity(user)
+    }, accept ? 'Amizade aceita.' : 'Pedido recusado.')
+  }
+
+  const copyInviteCode = () => {
+    if (!navigator.clipboard?.writeText) {
+      setError('A área de transferência não está disponível. Selecione e copie o código manualmente.')
+      return
+    }
+    void run(() => navigator.clipboard.writeText(myInviteCode), 'Código copiado.')
+  }
+
+  const revokeShare = (shareId: string) => {
+    if (!user) return
+    void run(async () => {
+      await cloudShareService.revoke(user.uid, shareId)
+      await refreshCommunity(user)
+    }, 'Link revogado.')
+  }
+
+  const copyShareLink = (shareId: string) => {
+    if (!navigator.clipboard?.writeText) {
+      setError('A área de transferência não está disponível para copiar o link.')
+      return
+    }
+    void run(() => navigator.clipboard.writeText(cloudShareService.linkForShare(shareId)), 'Link copiado.')
+  }
+
+  return (
+    <section className="profile-form-panel cloud-account-panel">
+      <div className="profile-section-heading">
+        <div><span className="eyebrow">CONTA E NUVEM</span><h2>Seus dados, sob seu controle</h2></div>
+      </div>
+      {!isFirebaseConfigured && (
+        <p className="source-note" role="status">
+          A conta online ainda não está configurada. O app e a coleção local continuam funcionando normalmente.
+        </p>
+      )}
+      {isFirebaseConfigured && !user && (
+        <>
+          <IonInput
+            type="email"
+            label="Email da conta"
+            autocomplete="email"
+            value={email}
+            onIonInput={(event) => setEmail(String(event.detail.value ?? ''))}
+          />
+          <IonInput
+            type="password"
+            label="Senha"
+            autocomplete="current-password"
+            value={password}
+            onIonInput={(event) => setPassword(String(event.detail.value ?? ''))}
+          />
+          <div className="cloud-account-actions">
+            <IonButton disabled={!authReady || busy || !email || !password} onClick={handleSignIn}>Entrar</IonButton>
+            <IonButton fill="outline" disabled={!authReady || busy || !email || password.length < 6} onClick={handleSignUp}>
+              Criar conta
+            </IonButton>
+          </div>
+          <IonButton fill="clear" disabled={busy || !email} onClick={handleResetPassword}>Esqueci a senha</IonButton>
+        </>
+      )}
+      {isFirebaseConfigured && user && (
+        <>
+          <div className="cloud-account-identity">
+            <strong>{user.email ?? 'Conta CardDex'}</strong>
+            <span>{user.emailVerified ? 'Email confirmado' : 'Email ainda não confirmado'}</span>
+          </div>
+          {!user.emailVerified && (
+            <div className="cloud-account-actions">
+              <IonButton fill="outline" disabled={busy} onClick={() => void run(
+                () => accountService.resendVerification(user),
+                'Novo email de confirmação enviado.',
+              )}>Reenviar confirmação</IonButton>
+              <IonButton fill="clear" disabled={busy} onClick={() => void run(async () => {
+                const refreshed = await accountService.refreshUser(user)
+                handleAuthUserChange(refreshed)
+              }, 'Status da conta atualizado.')}>Já confirmei</IonButton>
+            </div>
+          )}
+          <IonButton fill="clear" disabled={busy} onClick={handleSignOut}>Sair da conta</IonButton>
+          {user.emailVerified && (
+            <>
+              <div className="cloud-sync-control">
+                <IonCheckbox
+                  checked={syncEnabled}
+                  disabled={busy}
+                  labelPlacement="end"
+                  onIonChange={(event) => {
+                    if (event.detail.checked) setShowSyncConsent(true)
+                    else disableSync()
+                  }}
+                >
+                  Sincronizar minha coleção com esta conta
+                </IonCheckbox>
+                <p className="source-note">
+                  {syncEnabled
+                    ? 'Ativa neste dispositivo. Desativar interrompe novas sincronizações; os dados já enviados permanecem na conta.'
+                    : 'Desligada até você ativar. Nenhum dado da coleção é enviado antes do consentimento.'}
+                </p>
+                {syncEnabled && (
+                  <>
+                    <p className={syncStatus === 'error' ? 'form-error' : 'source-note'} role={syncStatus === 'error' ? 'alert' : 'status'}>
+                      {syncStatus === 'syncing' && <IonSpinner name="dots" />}
+                      {syncMessage || (syncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
+                    </p>
+                    <IonButton
+                      size="small"
+                      fill="outline"
+                      disabled={busy || syncStatus === 'syncing'}
+                      onClick={() => void run(() => collectionSyncService.syncNow(), 'Sincronização concluída.')}
+                    >
+                      Sincronizar agora
+                    </IonButton>
+                  </>
+                )}
+              </div>
+              <div className="cloud-friends-panel">
+                <h3>Adicionar amigos por convite</h3>
+                <p className="source-note">Seu email não é pesquisável. Compartilhe este código apenas com pessoas que deseja adicionar.</p>
+                {myInviteCode && (
+                  <div className="cloud-invite-code">
+                    <code>{myInviteCode}</code>
+                    <IonButton size="small" fill="outline" onClick={copyInviteCode}>Copiar código</IonButton>
+                  </div>
+                )}
+                <IonInput
+                  label="Código de convite"
+                  maxlength={32}
+                  value={inviteCode}
+                  onIonInput={(event) => setInviteCode(String(event.detail.value ?? ''))}
+                />
+                <IonButton fill="outline" disabled={busy || inviteCode.trim().length !== 32} onClick={handleInvite}>
+                  Enviar pedido
+                </IonButton>
+                {requests.length > 0 && (
+                  <IonList inset>
+                    {requests.map((request) => (
+                      <IonItem key={request.id}>
+                        <span className="cloud-friend-label">Pedido de {shortUid(request.fromUid)}</span>
+                        <IonButton size="small" onClick={() => handleRequest(request, true)}>Aceitar</IonButton>
+                        <IonButton size="small" fill="clear" onClick={() => handleRequest(request, false)}>Recusar</IonButton>
+                      </IonItem>
+                    ))}
+                  </IonList>
+                )}
+                <p className="source-note">Amigos aceitos: {friends.length}</p>
+              </div>
+              <div className="cloud-shares-panel">
+                <h3>Links compartilhados</h3>
+                {shares.length === 0
+                  ? <p className="source-note">Links de perfil aparecerão aqui e poderão ser revogados.</p>
+                  : shares.map((share) => (
+                    <div className="cloud-share-row" key={share.id}>
+                      <span>
+                        {share.active ? 'Ativo' : 'Expirado/revogado'}
+                        {' · vence em '}
+                        {share.expiresAt.toLocaleDateString('pt-BR')}
+                      </span>
+                      {share.active && (
+                        <div className="cloud-share-actions">
+                          <IonButton size="small" fill="outline" disabled={busy} onClick={() => copyShareLink(share.id)}>Copiar</IonButton>
+                          <IonButton size="small" fill="clear" disabled={busy} onClick={() => revokeShare(share.id)}>Revogar</IonButton>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {busy && <p className="source-note" role="status"><IonSpinner name="dots" /> Processando...</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {message && <p className="success-note" role="status">{message}</p>}
+      <IonAlert
+        isOpen={showSyncConsent}
+        header="Ativar sincronização da coleção?"
+        message="A coleção será enviada à sua conta Firebase: nomes, idiomas, quantidades, conservação, acabamento, datas, valores pagos/moedas, local de armazenamento e observações. Somente sua conta poderá ler esses dados. A cópia local permanece neste dispositivo. Desativar não apaga o que já foi enviado."
+        buttons={[
+          { text: 'Cancelar', role: 'cancel', handler: () => setShowSyncConsent(false) },
+          { text: 'Ativar e mesclar', handler: enableSync },
+        ]}
+        onDidDismiss={() => setShowSyncConsent(false)}
+      />
+    </section>
+  )
+}

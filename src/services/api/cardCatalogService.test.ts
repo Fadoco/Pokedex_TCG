@@ -132,6 +132,64 @@ describe('CardCatalogService', () => {
     expect(storage.saveCards).toHaveBeenCalledWith([card], progress)
   })
 
+  it('uses the saved local catalog when TCGdex returns not-modified', async () => {
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+      listAllCards: vi.fn(),
+      syncCatalog: vi.fn().mockResolvedValue({ cards: [], etag: '"catalog-1"', notModified: true }),
+    }
+    const storage = createStorage(42)
+    const service = new CardCatalogService([adapter], storage)
+    const progress = vi.fn()
+
+    await expect(service.syncCompleteCatalog('en', progress)).resolves.toBe(42)
+
+    expect(adapter.syncCatalog).toHaveBeenCalledWith('en', undefined)
+    expect(storage.saveCards).not.toHaveBeenCalled()
+    expect(progress).toHaveBeenCalledWith(42, 42)
+    expect(memoryStorage.get('pokedex:tcgdex-etag:en')).toBe('"catalog-1"')
+  })
+
+  it('retries without a stale validator when the local catalog is empty', async () => {
+    const card = {
+      id: 'base1-1',
+      name: 'Alakazam',
+      localNumber: '1',
+      language: 'en',
+      types: [],
+      source: 'tcgdex' as const,
+      subtypes: [],
+      nationalPokedexNumbers: [],
+      evolvesTo: [],
+      abilities: [],
+      attacks: [],
+      weaknesses: [],
+      resistances: [],
+      raw: {},
+    }
+    memoryStorage.set('pokedex:tcgdex-etag:en', '"stale"')
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+      listAllCards: vi.fn(),
+      syncCatalog: vi.fn()
+        .mockResolvedValueOnce({ cards: [], etag: '"stale"', notModified: true })
+        .mockResolvedValueOnce({ cards: [card], etag: '"fresh"', notModified: false }),
+    }
+    const storage = createStorage()
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.syncCompleteCatalog('en')).resolves.toBe(1)
+
+    expect(adapter.syncCatalog).toHaveBeenNthCalledWith(1, 'en', '"stale"')
+    expect(adapter.syncCatalog).toHaveBeenNthCalledWith(2, 'en')
+    expect(storage.saveCards).toHaveBeenCalledWith([card], undefined)
+    expect(memoryStorage.get('pokedex:tcgdex-etag:en')).toBe('"fresh"')
+  })
+
   it('passes the chosen language to TCGdex and avoids falling back to English sources', async () => {
     const result: CardSearchResult = {
       cards: [],

@@ -18,6 +18,7 @@ export interface CardEffect {
 
 export interface CatalogCard {
   id: string
+  originalName?: string
   name: string
   localNumber: string
   rarity?: string
@@ -44,6 +45,15 @@ export interface CatalogCard {
   resistances: CardEffect[]
   retreatCost?: number
   raw: unknown
+}
+
+export type CardReference = Pick<CatalogCard, 'source' | 'id' | 'language'>
+
+export interface CatalogCardGroup {
+  key: string
+  source: CatalogCard['source']
+  printings: CatalogCard[]
+  primary: CatalogCard
 }
 
 export interface CardSearchResult {

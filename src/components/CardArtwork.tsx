@@ -5,6 +5,7 @@ import { cardImageService } from '../services/cardImageService'
 interface CardArtworkProps {
   source: CatalogCard['source']
   cardId: string
+  language?: string
   fallbackUrl?: string
   alt: string
   imageClassName?: string
@@ -14,14 +15,15 @@ interface CardArtworkProps {
 export function CardArtwork({
   source,
   cardId,
+  language = 'en',
   fallbackUrl,
   alt,
   imageClassName,
   placeholderClassName,
 }: CardArtworkProps) {
   const overrideQuery = useQuery({
-    queryKey: ['card-image', source, cardId],
-    queryFn: () => cardImageService.getUrl(source, cardId),
+    queryKey: ['card-image', source, language, cardId],
+    queryFn: () => cardImageService.getUrl(source, cardId, language),
     staleTime: Infinity,
   })
   const imageUrl = overrideQuery.data ?? fallbackUrl

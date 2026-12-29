@@ -20,6 +20,7 @@ function CompareColumn({ card, onRemove }: { card: ComparisonCard; onRemove: (ca
       <CardArtwork
         source={card.source}
         cardId={card.id}
+        language={card.language ?? 'en'}
         fallbackUrl={card.imageSmall}
         alt={card.name}
         placeholderClassName="compare-image-placeholder"
@@ -49,7 +50,7 @@ export function ComparePage() {
     queryFn: () => comparisonService.list(),
   })
   const removeMutation = useMutation({
-    mutationFn: async (card: ComparisonCard) => comparisonService.remove(card.source, card.id),
+    mutationFn: async (card: ComparisonCard) => comparisonService.remove(card.source, card.id, card.language ?? 'en'),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['card-comparison'] }),
   })
   const cards = cardsQuery.data ?? []

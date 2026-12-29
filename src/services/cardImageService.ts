@@ -13,7 +13,11 @@ const STORE_NAME = 'image-overrides'
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const objectUrls = new Map<string, string>()
 
-function imageKey(source: CatalogCard['source'], cardId: string) {
+function imageKey(source: CatalogCard['source'], cardId: string, language: string) {
+  return `${source}:${language}:${cardId}`
+}
+
+function legacyImageKey(source: CatalogCard['source'], cardId: string) {
   return `${source}:${cardId}`
 }
 
@@ -23,7 +27,7 @@ class CardImageService {
   private openDatabase() {
     if (!this.databasePromise) {
       this.databasePromise = new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(DATABASE_NAME, 4)
+        const request = indexedDB.open(DATABASE_NAME, 7)
         let blockedTimer: number | undefined
         const clearBlockedTimer = () => {
           if (blockedTimer !== undefined) window.clearTimeout(blockedTimer)
@@ -41,9 +45,11 @@ class CardImageService {
             cardStore.createIndex('setId', 'setId')
             cardStore.createIndex('rarity', 'rarity')
             cardStore.createIndex('language', 'language')
+            cardStore.createIndex('sourceCardId', ['source', 'id'])
           } else {
             cardStore = transaction.objectStore('cards')
             if (!cardStore.indexNames.contains('language')) cardStore.createIndex('language', 'language')
+            if (!cardStore.indexNames.contains('sourceCardId')) cardStore.createIndex('sourceCardId', ['source', 'id'])
           }
           if (!database.objectStoreNames.contains(STORE_NAME)) {
             database.createObjectStore(STORE_NAME, { keyPath: 'key' })
@@ -51,6 +57,15 @@ class CardImageService {
           if (!database.objectStoreNames.contains('price-history')) {
             const store = database.createObjectStore('price-history', { keyPath: 'key' })
             store.createIndex('cardKey', 'cardKey')
+          }
+          if (!database.objectStoreNames.contains('collection-items')) {
+            const store = database.createObjectStore('collection-items', { keyPath: 'key' })
+            store.createIndex('updatedAt', 'updatedAt')
+            store.createIndex('setName', 'setName')
+            store.createIndex('language', 'language')
+          }
+          if (!database.objectStoreNames.contains('profile-media')) {
+            database.createObjectStore('profile-media', { keyPath: 'key' })
           }
           if ((event as IDBVersionChangeEvent).oldVersion < 4) {
             const cursorRequest = cardStore.openCursor()
@@ -89,15 +104,28 @@ class CardImageService {
     return this.databasePromise
   }
 
-  async getUrl(source: CatalogCard['source'], cardId: string): Promise<string | null> {
-    const key = imageKey(source, cardId)
+  async getUrl(source: CatalogCard['source'], cardId: string, language = 'en'): Promise<string | null> {
+    const key = imageKey(source, cardId, language)
     const existing = objectUrls.get(key)
     if (existing) return existing
 
     const database = await this.openDatabase()
     const image = await new Promise<StoredImage | undefined>((resolve, reject) => {
-      const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key)
-      request.onsuccess = () => resolve(request.result as StoredImage | undefined)
+      const store = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME)
+      const request = store.get(key)
+      request.onsuccess = () => {
+        if (request.result) {
+          resolve(request.result as StoredImage)
+          return
+        }
+        if (language !== 'en') {
+          resolve(undefined)
+          return
+        }
+        const legacyRequest = store.get(legacyImageKey(source, cardId))
+        legacyRequest.onsuccess = () => resolve(legacyRequest.result as StoredImage | undefined)
+        legacyRequest.onerror = () => reject(legacyRequest.error)
+      }
       request.onerror = () => reject(request.error)
     })
     if (!image) return null
@@ -107,7 +135,7 @@ class CardImageService {
     return url
   }
 
-  async save(source: CatalogCard['source'], cardId: string, file: File): Promise<void> {
+  async save(source: CatalogCard['source'], cardId: string, file: File, language = 'en'): Promise<void> {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       throw new Error('Use uma imagem JPG, PNG ou WebP')
     }
@@ -116,7 +144,7 @@ class CardImageService {
     }
 
     const database = await this.openDatabase()
-    const key = imageKey(source, cardId)
+    const key = imageKey(source, cardId, language)
     const stored: StoredImage = {
       key,
       blob: file,
@@ -137,12 +165,14 @@ class CardImageService {
     objectUrls.set(key, URL.createObjectURL(file))
   }
 
-  async remove(source: CatalogCard['source'], cardId: string): Promise<void> {
+  async remove(source: CatalogCard['source'], cardId: string, language = 'en'): Promise<void> {
     const database = await this.openDatabase()
-    const key = imageKey(source, cardId)
+    const key = imageKey(source, cardId, language)
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, 'readwrite')
-      transaction.objectStore(STORE_NAME).delete(key)
+      const store = transaction.objectStore(STORE_NAME)
+      store.delete(key)
+      if (language === 'en') store.delete(legacyImageKey(source, cardId))
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error)
       transaction.onabort = () => reject(transaction.error ?? new Error('Remocao da imagem foi cancelada'))

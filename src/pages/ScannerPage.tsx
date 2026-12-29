@@ -153,6 +153,7 @@ export function ScannerPage() {
                   <CardArtwork
                     source={card.source}
                     cardId={card.id}
+                    language={card.language}
                     fallbackUrl={card.imageSmall}
                     alt={card.name}
                     placeholderClassName="scanner-result-placeholder"
