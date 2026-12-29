@@ -25,6 +25,11 @@
   --carddex-accent-soft: rgba(255, 70, 85, 0.12);
 }
 
+html {
+  -webkit-text-size-adjust: auto;
+  text-size-adjust: auto;
+}
+
 :root[data-theme="light"] {
   color: #171923;
   background: #f3f5f8;
@@ -55,8 +60,42 @@ ion-select {
 }
 
 ion-tab-bar ion-label {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+}
+
+ion-tab-button {
+  min-width: 0;
+  height: 100%;
+  min-height: 3.625rem;
+  --padding-start: 2px;
+  --padding-end: 2px;
+}
+
+ion-title,
+ion-label,
+h1,
+h2,
+h3,
+p,
+small {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+ion-button {
+  max-width: 100%;
+}
+
+ion-button::part(native) {
+  height: auto;
+  min-height: var(--min-height, 2.5rem);
+  white-space: normal;
 }
 
 * {
@@ -65,13 +104,15 @@ ion-tab-bar ion-label {
 
 body {
   margin: 0;
-  min-width: 320px;
+  width: 100%;
+  min-width: 0;
   min-height: 100vh;
   background: var(--carddex-bg);
 }
 
 ion-tab-bar {
-  min-height: 58px;
+  height: calc(3.625rem + env(safe-area-inset-bottom));
+  min-height: calc(3.625rem + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--carddex-border);
 }

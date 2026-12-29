@@ -1,0 +1,106 @@
+name: Publish Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install compile SDK
+        run: sdkmanager "platforms;android-37"
+
+      - name: Validate release credentials and Firebase configuration
+        shell: bash
+        env:
+          CARDDEX_ANDROID_KEYSTORE_BASE64: ${{ secrets.CARDDEX_ANDROID_KEYSTORE_BASE64 }}
+          CARDDEX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.CARDDEX_ANDROID_KEYSTORE_PASSWORD }}
+          CARDDEX_ANDROID_KEY_ALIAS: ${{ secrets.CARDDEX_ANDROID_KEY_ALIAS }}
+          CARDDEX_ANDROID_KEY_PASSWORD: ${{ secrets.CARDDEX_ANDROID_KEY_PASSWORD }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+        run: |
+          for name in CARDDEX_ANDROID_KEYSTORE_BASE64 CARDDEX_ANDROID_KEYSTORE_PASSWORD CARDDEX_ANDROID_KEY_ALIAS CARDDEX_ANDROID_KEY_PASSWORD VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub Actions secret or variable: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$CARDDEX_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/carddex-upload.jks"
+          echo "CARDDEX_ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/carddex-upload.jks" >> "$GITHUB_ENV"
+
+      - name: Set Android build version
+        shell: bash
+        run: |
+          version_code="$((1000 + GITHUB_RUN_NUMBER))"
+          version_name="1.0.${GITHUB_RUN_NUMBER}"
+          echo "CARDDEX_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "CARDDEX_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
+          echo "VITE_ANDROID_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build signed APK
+        env:
+          CARDDEX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.CARDDEX_ANDROID_KEYSTORE_PASSWORD }}
+          CARDDEX_ANDROID_KEY_ALIAS: ${{ secrets.CARDDEX_ANDROID_KEY_ALIAS }}
+          CARDDEX_ANDROID_KEY_PASSWORD: ${{ secrets.CARDDEX_ANDROID_KEY_PASSWORD }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+        run: |
+          npm run android:sync
+          cd android
+          ./gradlew assembleRelease \
+            -PCARDDEX_VERSION_CODE="$CARDDEX_VERSION_CODE" \
+            -PCARDDEX_VERSION_NAME="$CARDDEX_VERSION_NAME"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/carddex.apk"
+
+      - name: Publish latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="carddex-build-$CARDDEX_VERSION_CODE"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP/carddex.apk" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "$RUNNER_TEMP/carddex.apk" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "CardDex $CARDDEX_VERSION_NAME" \
+              --notes "APK Android assinado do CardDex. Instale a atualização pelo app ou baixe este arquivo." \
+              --latest
+          fi

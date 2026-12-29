@@ -14,6 +14,19 @@ service cloud.firestore {
       return verifiedAccount() && request.auth.uid == uid;
     }
 
+    function adminHas(capability) {
+      return verifiedAccount()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.capabilities is list
+        && capability in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.capabilities;
+    }
+
+    match /admins/{uid} {
+      allow get: if owns(uid);
+      allow list, create, update, delete: if false;
+    }
+
     match /userSettings/{uid} {
       allow read: if owns(uid);
       allow create, update: if owns(uid)
@@ -86,10 +99,36 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{uid}/privateData/{dataId} {
+      allow read, delete: if owns(uid);
+      allow create, update: if owns(uid)
+        && dataId in ['profile', 'favorites', 'preferences']
+        && request.resource.data.keys().hasOnly(['ownerId', 'updatedAt', 'value'])
+        && request.resource.data.ownerId == uid
+        && request.resource.data.updatedAt is string
+        && ((dataId == 'profile'
+            && request.resource.data.value is map
+            && request.resource.data.value.keys().hasAll(['name', 'nickname', 'bio', 'favoritePokemon', 'visibility'])
+            && request.resource.data.value.keys().hasOnly([
+              'name', 'nickname', 'bio', 'favoritePokemon', 'startedAt', 'favoriteCard', 'visibility'
+            ]))
+          || (dataId == 'favorites'
+            && request.resource.data.value is list
+            && request.resource.data.value.size() <= 1000)
+          || (dataId == 'preferences'
+            && request.resource.data.value is map
+            && request.resource.data.value.keys().hasAll(['theme', 'catalogLanguage'])
+            && request.resource.data.value.keys().hasOnly(['theme', 'catalogLanguage'])
+            && request.resource.data.value.theme in ['dark', 'light']
+            && request.resource.data.value.catalogLanguage is string));
+    }
+
     match /shares/{shareId} {
-      allow get: if (verifiedAccount() && resource.data.ownerId == request.auth.uid)
+      allow get: if adminHas('moderate_public_links')
+        || (verifiedAccount() && resource.data.ownerId == request.auth.uid)
         || (resource.data.active == true && resource.data.expiresAt > request.time);
-      allow list: if verifiedAccount() && resource.data.ownerId == request.auth.uid;
+      allow list: if adminHas('moderate_public_links')
+        || (verifiedAccount() && resource.data.ownerId == request.auth.uid);
       allow create: if verifiedAccount()
         && request.resource.data.keys().hasOnly(['ownerId', 'title', 'active', 'createdAt', 'expiresAt', 'snapshot'])
         && request.resource.data.ownerId == request.auth.uid
@@ -102,12 +141,37 @@ service cloud.firestore {
         && request.resource.data.expiresAt <= request.time + duration.value(30, 'd')
         && request.resource.data.snapshot is map
         && request.resource.data.snapshot.version == 1;
-      allow update: if verifiedAccount()
-        && resource.data.ownerId == request.auth.uid
-        && resource.data.active == true
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
-        && request.resource.data.active == false;
+      allow update: if (adminHas('moderate_public_links')
+          && resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+          && request.resource.data.active == false)
+        || (verifiedAccount()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+          && request.resource.data.active == false);
       allow delete: if verifiedAccount() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /adminPriceEntries/{entryId} {
+      allow read: if verifiedAccount();
+      allow create, update: if adminHas('manage_catalog_prices')
+        && request.resource.data.keys().hasOnly([
+          'cardId', 'cardName', 'amount', 'currency', 'source', 'observedAt', 'updatedBy'
+        ])
+        && request.resource.data.cardId is string
+        && request.resource.data.cardId.size() <= 300
+        && request.resource.data.cardName is string
+        && request.resource.data.cardName.size() <= 200
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.currency in ['BRL', 'USD', 'EUR', 'JPY', 'GBP', 'CAD', 'AUD']
+        && request.resource.data.source is string
+        && request.resource.data.source.size() > 0
+        && request.resource.data.source.size() <= 120
+        && request.resource.data.observedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if adminHas('manage_catalog_prices');
     }
   }
 }

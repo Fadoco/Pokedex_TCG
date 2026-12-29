@@ -12,6 +12,7 @@ import '@ionic/react/css/display.css'
 import { AppProviders } from './app/AppProviders'
 import { CloudSyncBootstrap } from './app/CloudSyncBootstrap'
 import { AppRoutes } from './app/routes'
+import { AndroidUpdateNotice } from './components/AndroidUpdateNotice'
 import { databaseService } from './database/databaseService'
 import { useAppStore } from './store/appStore'
 import './App.css'
@@ -42,6 +43,7 @@ function App() {
       <AppProviders>
         <CloudSyncBootstrap databaseReady={databaseReady} />
         <IonLoading isOpen={!databaseError && !databaseReady} message="Preparando banco local..." />
+        {databaseReady && <AndroidUpdateNotice />}
         {databaseError
           ? <div className="database-error">{databaseError}</div>
           : databaseReady && <AppRoutes />}

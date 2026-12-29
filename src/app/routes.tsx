@@ -15,6 +15,7 @@ const ScannerPage = lazy(() => import('../pages/ScannerPage').then((module) => (
 const DiscoverPage = lazy(() => import('../pages/DiscoverPage').then((module) => ({ default: module.DiscoverPage })))
 const ProfilePage = lazy(() => import('../pages/ProfilePage').then((module) => ({ default: module.ProfilePage })))
 const SharePage = lazy(() => import('../pages/SharePage').then((module) => ({ default: module.SharePage })))
+const AdminPage = lazy(() => import('../pages/AdminPage').then((module) => ({ default: module.AdminPage })))
 
 function PageLoader() {
   return (
@@ -41,7 +42,7 @@ function RootRedirect() {
 
 export function AppRoutes() {
   return (
-    <IonReactRouter>
+    <IonReactRouter basename={import.meta.env.BASE_URL}>
       <IonTabs>
         <IonRouterOutlet>
           <Route path="/home" element={lazyElement(<HomePage />)} />
@@ -55,6 +56,7 @@ export function AppRoutes() {
           <Route path="/discover" element={lazyElement(<DiscoverPage />)} />
           <Route path="/profile" element={lazyElement(<ProfilePage />)} />
           <Route path="/share" element={lazyElement(<SharePage />)} />
+          <Route path="/admin" element={lazyElement(<AdminPage />)} />
           <Route path="/" element={<RootRedirect />} />
         </IonRouterOutlet>
 

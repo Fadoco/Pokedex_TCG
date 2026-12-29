@@ -1,0 +1,77 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { checkForAndroidUpdate } from './androidUpdateService'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function releaseResponse(versionCode: number, downloadUrl?: string): Partial<Response> {
+  const tagName = `carddex-build-${versionCode}`
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      tag_name: tagName,
+      name: `CardDex ${versionCode}`,
+      assets: [{
+        name: 'carddex.apk',
+        browser_download_url: downloadUrl
+          ?? `https://github.com/Fadoco/Pokedex_TCG/releases/download/${tagName}/carddex.apk`,
+      }],
+    }),
+  }
+}
+
+describe('androidUpdateService', () => {
+  it('returns the official APK when a newer release is published', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(releaseResponse(1001))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(checkForAndroidUpdate(1000)).resolves.toEqual({
+      status: 'migration-required',
+      update: {
+        versionCode: 1001,
+        versionName: 'CardDex 1001',
+        downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1001/carddex.apk',
+      },
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/Fadoco/Pokedex_TCG/releases/latest',
+      expect.objectContaining({ cache: 'no-store' }),
+    )
+  })
+
+  it('offers later releases to an installed official build', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(releaseResponse(1002)))
+
+    await expect(checkForAndroidUpdate(1001)).resolves.toEqual({
+      status: 'available',
+      update: {
+        versionCode: 1002,
+        versionName: 'CardDex 1002',
+        downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1002/carddex.apk',
+      },
+    })
+  })
+
+  it('reports the app as current when the release is not newer', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(releaseResponse(1)))
+
+    await expect(checkForAndroidUpdate()).resolves.toEqual({ status: 'current' })
+  })
+
+  it('handles the repository before its first release', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 } satisfies Partial<Response>))
+
+    await expect(checkForAndroidUpdate()).resolves.toEqual({ status: 'no-release' })
+  })
+
+  it('rejects APK download URLs outside the official GitHub release', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      releaseResponse(1001, 'https://example.com/carddex.apk'),
+    ))
+
+    await expect(checkForAndroidUpdate()).rejects.toThrow('não corresponde à publicação oficial')
+  })
+})

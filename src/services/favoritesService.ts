@@ -3,11 +3,19 @@ import type { FavoriteCard } from '../interfaces/favorite'
 
 const STORAGE_KEY = 'pokedex:favorites'
 
+function notifyFavoritesChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:favorites-changed'))
+}
+
 function favoriteKey(card: Pick<CatalogCard, 'source' | 'language' | 'id'>) {
   return `${card.source}:${card.language}:${card.id}`
 }
 
 export class FavoritesService {
+  hasSavedFavorites() {
+    return localStorage.getItem(STORAGE_KEY) !== null
+  }
+
   list(): FavoriteCard[] {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return []
@@ -37,13 +45,21 @@ export class FavoritesService {
     }
     const updated = [favorite, ...items]
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
+    notifyFavoritesChanged()
     return updated
   }
 
   remove(key: string): FavoriteCard[] {
     const updated = this.list().filter((item) => item.key !== key)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
+    notifyFavoritesChanged()
     return updated
+  }
+
+  replace(items: FavoriteCard[]): FavoriteCard[] {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
+    notifyFavoritesChanged()
+    return items
   }
 
   isFavorite(card: Pick<CatalogCard, 'source' | 'language' | 'id'>) {

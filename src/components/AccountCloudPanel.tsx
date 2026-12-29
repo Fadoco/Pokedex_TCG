@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import {
   IonAlert,
   IonButton,
@@ -14,8 +13,10 @@ import { accountService, isFirebaseConfigured } from '../services/firebase/fireb
 import { collectionSyncService, type CloudSyncStatus } from '../services/firebase/collectionSyncService'
 import { cloudShareService, type CloudShare } from '../services/firebase/cloudShareService'
 import { friendService, type FriendRequest } from '../services/firebase/friendService'
+import { personalDataSyncService } from '../services/firebase/personalDataSyncService'
 
 const syncPreferenceKey = (uid: string) => `pokedex:cloud-sync:enabled:${uid}`
+const personalSyncPreferenceKey = (uid: string) => `pokedex:cloud-data-sync:enabled:${uid}`
 
 function messageFrom(error: unknown) {
   return error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
@@ -26,7 +27,6 @@ function shortUid(uid: string) {
 }
 
 export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User | null) => void }) {
-  const queryClient = useQueryClient()
   const [user, setUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [email, setEmail] = useState('')
@@ -39,8 +39,12 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle')
   const [syncMessage, setSyncMessage] = useState('')
+  const [personalSyncEnabled, setPersonalSyncEnabled] = useState(false)
+  const [personalSyncStatus, setPersonalSyncStatus] = useState<CloudSyncStatus>('idle')
+  const [personalSyncMessage, setPersonalSyncMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [showSyncConsent, setShowSyncConsent] = useState(false)
+  const [showPersonalSyncConsent, setShowPersonalSyncConsent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -68,12 +72,17 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     setSyncEnabled(nextUser
       ? localStorage.getItem(syncPreferenceKey(nextUser.uid)) === 'true'
       : false)
+    setPersonalSyncEnabled(nextUser
+      ? localStorage.getItem(personalSyncPreferenceKey(nextUser.uid)) === 'true'
+      : false)
     setMyInviteCode('')
     setRequests([])
     setFriends([])
     setShares([])
     setSyncStatus('idle')
     setSyncMessage('')
+    setPersonalSyncStatus('idle')
+    setPersonalSyncMessage('')
     setAuthReady(true)
     setError(null)
     setMessage(null)
@@ -92,10 +101,15 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
 
   useEffect(() => {
     const handleStatus = (event: Event) => {
-      const detail = (event as CustomEvent<{ status: CloudSyncStatus; message?: string }>).detail
+      const detail = (event as CustomEvent<{ scope?: string; status: CloudSyncStatus; message?: string }>).detail
       if (!detail) return
-      setSyncStatus(detail.status)
-      setSyncMessage(detail.message ?? '')
+      if (detail.scope === 'personal') {
+        setPersonalSyncStatus(detail.status)
+        setPersonalSyncMessage(detail.message ?? '')
+      } else {
+        setSyncStatus(detail.status)
+        setSyncMessage(detail.message ?? '')
+      }
     }
     window.addEventListener('pokedex:cloud-sync-status', handleStatus)
     return () => window.removeEventListener('pokedex:cloud-sync-status', handleStatus)
@@ -107,20 +121,6 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     window.addEventListener('pokedex:shares-changed', refresh)
     return () => window.removeEventListener('pokedex:shares-changed', refresh)
   }, [loadAccountData, user])
-
-  useEffect(() => {
-    if (user?.emailVerified && syncEnabled) {
-      collectionSyncService.start(user.uid, (status, detail) => {
-        setSyncStatus(status)
-        setSyncMessage(detail ?? '')
-      }, () => {
-        void queryClient.invalidateQueries({ queryKey: ['user-collection'] })
-        void queryClient.invalidateQueries({ queryKey: ['home-stats'] })
-      })
-    } else {
-      collectionSyncService.stop()
-    }
-  }, [queryClient, syncEnabled, user])
 
   const run = async (operation: () => Promise<void>, successMessage?: string) => {
     setBusy(true)
@@ -166,6 +166,7 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     localStorage.setItem('pokedex:cloud-sync:uid', user.uid)
     setSyncEnabled(true)
     setShowSyncConsent(false)
+    window.dispatchEvent(new Event('pokedex:cloud-sync-consent-changed'))
   }
 
   const disableSync = () => {
@@ -176,6 +177,27 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
       }
     }
     setSyncEnabled(false)
+    window.dispatchEvent(new Event('pokedex:cloud-sync-consent-changed'))
+  }
+
+  const enablePersonalSync = () => {
+    if (!user?.emailVerified) return
+    localStorage.setItem(personalSyncPreferenceKey(user.uid), 'true')
+    localStorage.setItem('pokedex:personal-cloud-sync:uid', user.uid)
+    setPersonalSyncEnabled(true)
+    setShowPersonalSyncConsent(false)
+    window.dispatchEvent(new Event('pokedex:cloud-sync-consent-changed'))
+  }
+
+  const disablePersonalSync = () => {
+    if (user) {
+      localStorage.setItem(personalSyncPreferenceKey(user.uid), 'false')
+      if (localStorage.getItem('pokedex:personal-cloud-sync:uid') === user.uid) {
+        localStorage.removeItem('pokedex:personal-cloud-sync:uid')
+      }
+    }
+    setPersonalSyncEnabled(false)
+    window.dispatchEvent(new Event('pokedex:cloud-sync-consent-changed'))
   }
 
   const handleInvite = () => {
@@ -309,6 +331,43 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                   </>
                 )}
               </div>
+              <div className="cloud-sync-control">
+                <IonCheckbox
+                  checked={personalSyncEnabled}
+                  disabled={busy}
+                  labelPlacement="end"
+                  onIonChange={(event) => {
+                    if (event.detail.checked) setShowPersonalSyncConsent(true)
+                    else disablePersonalSync()
+                  }}
+                >
+                  Sincronizar perfil, até 1.000 favoritos e preferências
+                </IonCheckbox>
+                <p className="source-note">
+                  {personalSyncEnabled
+                    ? 'Ativa nesta conta. Fotos de perfil, capas e imagens personalizadas ainda ficam somente neste dispositivo.'
+                    : 'Desligada até você autorizar. Os dados privados não são enviados antes da ativação.'}
+                </p>
+                {personalSyncEnabled && (
+                  <>
+                    <p className={personalSyncStatus === 'error' ? 'form-error' : 'source-note'} role={personalSyncStatus === 'error' ? 'alert' : 'status'}>
+                      {personalSyncStatus === 'syncing' && <IonSpinner name="dots" />}
+                      {personalSyncMessage || (personalSyncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
+                    </p>
+                    <IonButton
+                      size="small"
+                      fill="outline"
+                      disabled={busy || personalSyncStatus === 'syncing'}
+                      onClick={() => void run(
+                        () => personalDataSyncService.syncNow(),
+                        'Perfil, favoritos e preferências sincronizados.',
+                      )}
+                    >
+                      Sincronizar dados pessoais
+                    </IonButton>
+                  </>
+                )}
+              </div>
               <div className="cloud-friends-panel">
                 <h3>Adicionar amigos por convite</h3>
                 <p className="source-note">Seu email não é pesquisável. Compartilhe este código apenas com pessoas que deseja adicionar.</p>
@@ -376,6 +435,16 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
           { text: 'Ativar e mesclar', handler: enableSync },
         ]}
         onDidDismiss={() => setShowSyncConsent(false)}
+      />
+      <IonAlert
+        isOpen={showPersonalSyncConsent}
+        header="Sincronizar dados pessoais?"
+        message="O perfil (nome, nickname, biografia, Pokémon e carta favoritos, data de início e preferências de compartilhamento), favoritos e tema/idioma serão enviados ao Firestore da sua conta. Se já houver dados em ambos os lados, o perfil será combinado e os favoritos serão mesclados. Fotos de perfil/capa e arquivos de imagens personalizadas não serão enviados enquanto o armazenamento de arquivos não estiver configurado. Você pode desligar a sincronização a qualquer momento; desligar não apaga dados já enviados."
+        buttons={[
+          { text: 'Cancelar', role: 'cancel', handler: () => setShowPersonalSyncConsent(false) },
+          { text: 'Ativar e mesclar', handler: enablePersonalSync },
+        ]}
+        onDidDismiss={() => setShowPersonalSyncConsent(false)}
       />
     </section>
   )

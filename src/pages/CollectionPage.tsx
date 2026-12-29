@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   IonAlert,
@@ -112,9 +112,6 @@ function CollectionCard({
 }
 
 export function CollectionPage() {
-  const backupInput = useRef<HTMLInputElement>(null)
-  const [backupMessage, setBackupMessage] = useState<string | null>(null)
-  const [backupError, setBackupError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('carddex:collection-view')
@@ -240,54 +237,6 @@ export function CollectionPage() {
     return rows
   }, [columns, groupMode, groupedItems])
 
-  const downloadFile = (name: string, content: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([content], { type }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = name
-    document.body.append(link)
-    link.click()
-    link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
-  const exportCsv = async () => {
-    try {
-      downloadFile('carddex-colecao.csv', `\uFEFF${await collectionService.exportCsv()}`, 'text/csv;charset=utf-8')
-      setBackupMessage('CSV exportado.')
-      setBackupError(null)
-    } catch (error) {
-      setBackupError(error instanceof Error ? error.message : 'Falha ao exportar CSV')
-    }
-  }
-
-  const exportBackup = async () => {
-    try {
-      const backup = await collectionService.createBackup()
-      downloadFile('carddex-backup.json', JSON.stringify(backup, null, 2), 'application/json;charset=utf-8')
-      setBackupMessage('Backup da coleção exportado.')
-      setBackupError(null)
-    } catch (error) {
-      setBackupError(error instanceof Error ? error.message : 'Falha ao criar backup')
-    }
-  }
-
-  const restoreBackup = async (file?: File) => {
-    if (!file) return
-    try {
-      if (file.size > 10 * 1024 * 1024) throw new Error('O arquivo de backup deve ter no máximo 10 MB')
-      const importedCount = await collectionService.restoreBackup(JSON.parse(await file.text()) as unknown)
-      await queryClient.invalidateQueries({ queryKey: ['user-collection'] })
-      setBackupMessage(`${importedCount} carta(s) restaurada(s). Os registros existentes foram preservados.`)
-      setBackupError(null)
-    } catch (error) {
-      setBackupError(error instanceof Error ? error.message : 'Falha ao restaurar backup')
-      setBackupMessage(null)
-    } finally {
-      if (backupInput.current) backupInput.current.value = ''
-    }
-  }
-
   const updateEditingItem = (patch: Partial<UserCollectionItem>) => {
     setEditingItem((current) => current ? { ...current, ...patch } : current)
   }
@@ -391,15 +340,6 @@ export function CollectionPage() {
               </div>
             </div>
 
-            <section className="collection-tools">
-              <IonButton size="small" fill="outline" disabled={items.length === 0} onClick={() => void exportCsv()}>Exportar CSV</IonButton>
-              <IonButton size="small" fill="outline" onClick={() => void exportBackup()}>Criar backup</IonButton>
-              <IonButton size="small" fill="outline" onClick={() => backupInput.current?.click()}>Restaurar backup</IonButton>
-              <input ref={backupInput} className="hidden-input" type="file" accept="application/json,.json" onChange={(event) => void restoreBackup(event.currentTarget.files?.[0])} />
-            </section>
-            <p className="source-note">Os backups JSON versão 1 continuam compatíveis. Imagens personalizadas permanecem neste dispositivo.</p>
-            {backupMessage && <p className="success-note">{backupMessage}</p>}
-            {backupError && <p className="form-error">{backupError}</p>}
             {filterStorageError && <p className="form-error">{filterStorageError}</p>}
             {removeMutation.isError && <p className="form-error">{removeMutation.error.message}</p>}
             {saveMutation.isError && <p className="form-error">{saveMutation.error.message}</p>}

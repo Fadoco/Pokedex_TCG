@@ -3,6 +3,10 @@ import { defaultCollectorProfile } from '../interfaces/collector'
 
 const STORAGE_KEY = 'carddex:collector-profile:v1'
 
+function notifyProfileChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:collector-profile-changed'))
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -20,6 +24,10 @@ function validFavoriteCard(value: unknown): value is NonNullable<CollectorProfil
 }
 
 export const collectorProfileService = {
+  hasSavedProfile() {
+    return localStorage.getItem(STORAGE_KEY) !== null
+  },
+
   get(): CollectorProfile {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...defaultCollectorProfile, visibility: { ...defaultCollectorProfile.visibility } }
@@ -63,6 +71,7 @@ export const collectorProfileService = {
       throw new Error('Informe uma data válida para o início da coleção')
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
+    notifyProfileChanged()
     return normalized
   },
 }

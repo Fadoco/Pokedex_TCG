@@ -19,8 +19,10 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 
 ## Dados, privacidade e limitações
 
-- A coleção e o catálogo usam IndexedDB na web e SQLite em Android/iOS. Perfil pessoal e mídias continuam locais; a conta usa o email apenas para autenticação.
+- A coleção e o catálogo usam IndexedDB na web e SQLite em Android/iOS. Perfil, favoritos e preferências continuam locais por padrão; cada sincronização em nuvem exige ativação separada e consentimento explícito.
 - A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
+- A sincronização pessoal também começa desligada e pode enviar perfil, favoritos e tema/idioma para documentos privados do Firestore. Fotos de perfil/capa e arquivos de imagens personalizadas ainda permanecem locais até configurar um provedor de armazenamento de arquivos; favoritos têm limite atual de 1.000 itens por conta.
+- A sincronização da coleção e a sincronização pessoal exigem consentimentos separados. Publique as regras do Firestore deste workspace antes de ativar a sincronização pessoal; desativar a sincronização não apaga automaticamente cópias da nuvem.
 - A sincronização inicial mescla por carta usando a atualização mais recente; depois envia alterações em uma fila local e propaga exclusões por tombstones. O catálogo TCG nunca é enviado à conta.
 - Amigos são adicionados por código aleatório de convite e precisam aceitar o pedido; emails não são pesquisáveis.
 - Links de perfil usam snapshots no Firestore, expiram em 30 dias e podem ser revogados pelo dono. A revogação bloqueia novos acessos pelo link, mas não remove cópias que alguém já salvou.
@@ -28,7 +30,7 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 - Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
 - Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
 - Catálogo e coleção virtualizam os itens montados no DOM; a coleção ainda carrega e filtra seus registros locais em memória.
-- A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha o ETag da TCGdex e permite respostas `304` quando o catálogo não mudou; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. No desenvolvimento local, o app acessa a TCGdex diretamente.
+- A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha o ETag da TCGdex e permite respostas `304` quando o catálogo não mudou; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. No desenvolvimento local e nos apps nativos, o app acessa a TCGdex diretamente; o proxy Pages não existe na origem local `https://localhost` do Capacitor.
 - Imagens ausentes na fonte podem ser substituídas pelo usuário no dispositivo.
 
 ## Persistência e compatibilidade
@@ -39,7 +41,7 @@ A coleção migra os registros legados do `localStorage` para o banco local ante
 
 Requisitos: Node.js compatível com as versões declaradas pelo Vite e npm.
 
-O build de produção mantém as páginas sob demanda e distribui dependências compartilhadas em chunks com alvo de 400 KB. Isso reduz o tamanho dos arquivos individuais, mas não elimina o JavaScript necessário às telas que usam essas dependências; a divisão atual não demonstrou redução do payload inicial comprimido.
+O build de produção mantém as páginas sob demanda e usa a divisão padrão do Vite/Rolldown. O agrupamento manual anterior de dependências causava erro de inicialização no Android; com a divisão padrão, o chunk inicial ainda ultrapassa 1,5 MB antes do gzip e precisa de otimização segura.
 
 ```bash
 npm install
@@ -51,6 +53,24 @@ npm run build
 
 Para compilar para dispositivos, configure os toolchains nativos e use `npm run android:sync` ou `npm run ios:sync`.
 
+### Atualizações Android por APK
+
+- Cada push para `main` pode gerar um APK assinado e publicar uma nova GitHub Release. O app Android verifica releases ao iniciar e ao voltar para primeiro plano, no máximo a cada seis horas; também oferece verificação manual em Configurações. Não é uma notificação do sistema enquanto o app está fechado.
+- Ao encontrar uma versão nova, o app abre o download no navegador. O Android exige que a pessoa confirme a instalação; o app não instala atualizações silenciosamente.
+- Inclua a pasta-fonte `android/` no repositório antes de ativar o workflow; os arquivos gerados de build, configuração local e chaves são ignorados.
+- Antes do primeiro push que execute o workflow, configure os segredos `CARDDEX_ANDROID_KEYSTORE_BASE64`, `CARDDEX_ANDROID_KEYSTORE_PASSWORD`, `CARDDEX_ANDROID_KEY_ALIAS` e `CARDDEX_ANDROID_KEY_PASSWORD` em **Settings → Secrets and variables → Actions**.
+- Gere uma chave de assinatura própria fora do repositório, guarde uma cópia segura e não a perca:
+
+  ```powershell
+  keytool -genkeypair -v -keystore "$env:USERPROFILE\carddex-upload.jks" -alias carddex -keyalg RSA -keysize 2048 -validity 10000
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\carddex-upload.jks")) | Set-Clipboard
+  ```
+
+  Cole o conteúdo copiado no segredo `CARDDEX_ANDROID_KEYSTORE_BASE64` e guarde as senhas e o alias nos outros segredos. Todas as versões Android devem continuar assinadas por essa mesma chave.
+- Configure também as variáveis de Actions `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` e `VITE_FIREBASE_APP_ID` com os valores públicos do app Firebase. Sem elas, o workflow falha sem publicar um APK incompleto.
+- A primeira versão oficial começa com código `1001`. A instalação de desenvolvimento atual usa outra assinatura e não pode ser atualizada por cima: faça backup JSON da coleção em Configurações antes da migração, desinstale a build de teste e instale o primeiro APK oficial. O backup atual não inclui perfil, favoritos, foto ou capa; esses dados locais precisarão ser refeitos. As versões oficiais seguintes serão atualizáveis pelo fluxo do app.
+- Esse canal direto é para Android. No iOS, as atualizações devem ser distribuídas pela App Store.
+
 ### Firebase e Cloudflare Pages
 
 1. Crie um projeto Firebase, ative Authentication com email/senha e crie o banco Cloud Firestore.
@@ -58,7 +78,22 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 3. Publique regras e índices com `firebase deploy --only firestore --project <project-id>` e inclua o domínio público do CardDex nos domínios autorizados do Firebase Authentication.
 4. No Cloudflare Pages, use `npm run build` como comando e `dist` como diretório de saída. Configure as mesmas variáveis `VITE_FIREBASE_*` no ambiente de build do projeto. `public/_redirects` atende rotas do React e `functions/api/tcgdex/[[path]].ts` fornece o proxy condicional do catálogo.
 
-O workspace está preparado para esse fluxo, mas nenhum projeto Firebase foi criado, nenhuma credencial foi configurada e nenhum deploy foi publicado.
+O projeto CardDex Firebase e o banco Firestore já foram criados; Authentication por email/senha está ativo e as regras iniciais foram publicadas. Depois de mudanças nas regras, publique-as novamente. O app ainda não foi publicado no Cloudflare Pages.
+
+### GitHub Pages
+
+- O workflow `.github/workflows/deploy-pages.yml` publica o site ao receber um push em `main` ou quando iniciado manualmente. Em **Settings → Pages**, selecione **GitHub Actions** como fonte de publicação.
+- Configure as variáveis de Actions `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` e `VITE_FIREBASE_APP_ID` com a configuração pública do app Web Firebase. O workflow interrompe a publicação se alguma estiver ausente.
+- A build usa `/Pokedex_TCG/` como caminho-base e gera `404.html` para manter as rotas do React funcionando ao abrir links diretamente.
+- GitHub Pages não executa as Cloudflare Functions. Para essa hospedagem, o catálogo consulta a API pública do TCGdex diretamente; a hospedagem Cloudflare continua usando o proxy do mesmo domínio.
+- Adicione `fadoco.github.io` aos domínios autorizados do Firebase Authentication para permitir login e cadastro no site.
+
+### Administrador no plano Spark
+
+- O papel de administrador não é concedido por email nem pode ser alterado pelo app. Depois de publicar as regras atuais, o proprietário do projeto pode criar no Firestore um documento `admins/{uid}` para a conta escolhida, com `active: true` e uma lista `capabilities` contendo somente `dashboard`, `moderate_public_links` e/ou `manage_catalog_prices`.
+- As regras bloqueiam gravações em `admins` feitas pelo cliente. Uma coleção privada continua acessível somente ao próprio dono; o papel administrativo não concede leitura nem alteração das coleções de usuários.
+- No Spark, gerenciamento de contas Firebase continua no Console do Firebase. Gerenciamento de usuários dentro do app precisaria de backend confiável com Admin SDK e configuração de faturamento.
+- Preços no painel são registros manuais por carta, com fonte, moeda e data. Não há automação nem cotação garantida; não substituem dados licenciados de mercado.
 
 ### Pesquisa de preços
 

@@ -9,7 +9,9 @@ interface StoredImage {
 }
 
 const DATABASE_NAME = 'pokedex-tcg'
+const DATABASE_VERSION = 8
 const STORE_NAME = 'image-overrides'
+const PROFILE_MEDIA_STORE_NAME = 'profile-media'
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const objectUrls = new Map<string, string>()
 
@@ -27,7 +29,7 @@ class CardImageService {
   private openDatabase() {
     if (!this.databasePromise) {
       this.databasePromise = new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(DATABASE_NAME, 7)
+        const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
         let blockedTimer: number | undefined
         const clearBlockedTimer = () => {
           if (blockedTimer !== undefined) window.clearTimeout(blockedTimer)
@@ -64,8 +66,8 @@ class CardImageService {
             store.createIndex('setName', 'setName')
             store.createIndex('language', 'language')
           }
-          if (!database.objectStoreNames.contains('profile-media')) {
-            database.createObjectStore('profile-media', { keyPath: 'key' })
+          if (!database.objectStoreNames.contains(PROFILE_MEDIA_STORE_NAME)) {
+            database.createObjectStore(PROFILE_MEDIA_STORE_NAME, { keyPath: 'key' })
           }
           if ((event as IDBVersionChangeEvent).oldVersion < 4) {
             const cursorRequest = cardStore.openCursor()

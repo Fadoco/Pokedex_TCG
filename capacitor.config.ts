@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.pokedextcg.app',
-  appName: 'Pokedex TCG',
+  appName: 'CardDex',
   webDir: 'dist'
 };
 

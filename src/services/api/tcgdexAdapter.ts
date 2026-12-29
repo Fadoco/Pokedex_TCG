@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
 import type { CatalogLanguage } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter, CatalogSyncResult } from './types'
@@ -43,8 +44,30 @@ function isBriefCard(value: unknown): value is TcgDexBriefCard {
 
 const BASE_URL = 'https://api.tcgdex.net/v2'
 
+function usesDirectWebCatalogApi() {
+  return !Capacitor.isNativePlatform()
+    && (!import.meta.env.PROD || import.meta.env.VITE_TCGDEX_DIRECT_API === 'true')
+}
+
 function catalogUrl(language: CatalogLanguage) {
-  return import.meta.env.PROD ? `/api/tcgdex/${language}/cards` : `${BASE_URL}/${language}/cards`
+  if (Capacitor.isNativePlatform() || usesDirectWebCatalogApi()) return `${BASE_URL}/${language}/cards`
+  return `/api/tcgdex/${language}/cards`
+}
+
+async function parseBriefCards(response: Response): Promise<TcgDexBriefCard[]> {
+  let values: unknown
+  try {
+    values = await response.json()
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error('TCGdex retornou uma resposta que nao e JSON; verifique a origem do catalogo ou a conexao.')
+    }
+    throw error
+  }
+  if (!Array.isArray(values) || !values.every(isBriefCard)) {
+    throw new Error('TCGdex retornou um catalogo em formato invalido')
+  }
+  return values
 }
 
 export class TcgDexAdapter implements CardApiAdapter {
@@ -83,17 +106,13 @@ export class TcgDexAdapter implements CardApiAdapter {
 
   async syncCatalog(language: CatalogLanguage, etag?: string): Promise<CatalogSyncResult> {
     const headers = new Headers()
-    if (etag && import.meta.env.PROD) headers.set('If-None-Match', etag)
+    if (etag && import.meta.env.PROD && !usesDirectWebCatalogApi()) headers.set('If-None-Match', etag)
     const response = await fetch(catalogUrl(language), { headers, cache: 'no-store' })
     if (response.status === 304) {
       return { cards: [], etag: response.headers.get('ETag') ?? etag, notModified: true }
     }
     if (!response.ok) throw new Error(`TCGdex respondeu com status ${response.status}`)
-    const values: unknown = await response.json()
-    if (!Array.isArray(values) || !values.every(isBriefCard)) {
-      throw new Error('TCGdex retornou um catalogo em formato invalido')
-    }
-    const cards = values as TcgDexBriefCard[]
+    const cards = await parseBriefCards(response)
     this.catalogs.set(language, Promise.resolve(cards))
     return {
       cards: cards.map((card) => this.normalizeBriefCard(card, language)),
@@ -109,11 +128,7 @@ export class TcgDexAdapter implements CardApiAdapter {
     const request = fetch(catalogUrl(language))
       .then(async (response) => {
         if (!response.ok) throw new Error(`TCGdex respondeu com status ${response.status}`)
-        const cards: unknown = await response.json()
-        if (!Array.isArray(cards) || !cards.every(isBriefCard)) {
-          throw new Error('TCGdex retornou um catalogo em formato invalido')
-        }
-        return cards
+        return parseBriefCards(response)
       })
       .catch((error: unknown) => {
         if (this.catalogs.get(language) === request) this.catalogs.delete(language)
