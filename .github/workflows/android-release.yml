@@ -40,7 +40,7 @@ jobs:
           packages: platform-tools
 
       - name: Install compile SDK
-        run: sdkmanager "platforms;android-37"
+        run:         sdkmanager "platforms;android-36"
 
       - name: Validate release credentials and Firebase configuration
         shell: bash
