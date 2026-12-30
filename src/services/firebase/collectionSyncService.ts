@@ -437,6 +437,7 @@ class CollectionSyncService {
       winnerRevision = winner.revision
     }
     await collectionService.clearSyncChange(change.key, change.updatedAt)
+    if (result.localWon) await collectionService.markHistorySynced(change.key)
     return winnerRevision
   }
 

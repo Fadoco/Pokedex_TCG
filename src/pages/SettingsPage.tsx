@@ -143,6 +143,18 @@ export function SettingsPage() {
     }
   }
 
+  const exportInsuranceReport = async () => {
+    setDataMessage(null)
+    setDataError(null)
+    try {
+      const report = await collectionService.createInsuranceReport()
+      downloadFile('carddex-inventario.html', report, 'text/html;charset=utf-8')
+      setDataMessage('Inventário HTML exportado. As miniaturas podem precisar de internet para carregar.')
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Falha ao gerar o inventário')
+    }
+  }
+
   const importCsvFile = async (file?: File) => {
     if (!file) return
     setDataMessage(null)
@@ -400,10 +412,12 @@ export function SettingsPage() {
             <div slot="content" className="settings-accordion-content">
               <p className="source-note">O backup ZIP inclui coleção, perfil, dados pessoais de cartas, preferências e imagens locais. Ao restaurar, escolha as seções desejadas; todas vêm selecionadas por padrão. Backups JSON v1 continuam compatíveis e incluem apenas a coleção. Guarde o arquivo em local seguro; ele não é criptografado.</p>
               <p className="source-note">A importação CSV adiciona cartas novas e preserva as cartas que já existem no dispositivo. Use o CSV exportado pelo CardDex.</p>
+              <p className="source-note">O inventário para seguro lista as quantidades e os detalhes registrados, sem estimar valor de mercado. As miniaturas são carregadas dos endereços do catálogo.</p>
               <div className="settings-data-actions">
                 <IonButton fill="outline" onClick={() => void exportBackup()}>Criar backup</IonButton>
                 <IonButton fill="outline" onClick={() => backupInput.current?.click()}>Restaurar backup</IonButton>
                 <IonButton fill="outline" disabled={collectionQuery.isLoading || !collectionQuery.data?.length} onClick={() => void exportCsv()}>Exportar CSV</IonButton>
+                <IonButton fill="outline" disabled={collectionQuery.isLoading || !collectionQuery.data?.length} onClick={() => void exportInsuranceReport()}>Exportar inventário HTML</IonButton>
                 <IonButton fill="outline" onClick={() => csvInput.current?.click()}>Importar CSV</IonButton>
                 <input
                   ref={backupInput}

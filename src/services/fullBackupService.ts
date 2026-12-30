@@ -3,7 +3,7 @@ import type { CollectorProfile } from '../interfaces/collector'
 import type { FavoriteCard } from '../interfaces/favorite'
 import type { ComparisonCard } from '../interfaces/comparison'
 import type { CatalogLanguage } from '../interfaces/catalogLanguage'
-import type { CollectionSyncChange } from '../interfaces/collection'
+import type { CollectionHistoryEntry, CollectionSyncChange } from '../interfaces/collection'
 import type { LocalDeck } from '../interfaces/deck'
 import { isCatalogLanguage } from '../interfaces/catalogLanguage'
 import type { CollectionExpansionPlan } from './collectionPlanService'
@@ -17,10 +17,16 @@ import { tradeListService, type TradeQuantities } from './tradeListService'
 import { comparisonService } from './comparisonService'
 import { profileMediaService, type ProfileMediaBackupEntry, type ProfileMediaKey } from './profileMediaService'
 import { cardImageService, type CardImageBackupEntry } from './cardImageService'
+import {
+  listCollectionFilterPresets,
+  restoreCollectionFilterPresets,
+  validateCollectionFilterPresets,
+  type CollectionFilterPreset,
+} from './collectionFilterPresets'
 import { useAppStore } from '../store/appStore'
 
 const BACKUP_FORMAT = 'carddex-full-backup'
-const BACKUP_VERSION = 5
+const BACKUP_VERSION = 7
 const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024
 const MAX_EXPANDED_BYTES = 250 * 1024 * 1024
 
@@ -34,6 +40,7 @@ interface AppPreferences {
   theme: 'dark' | 'light'
   catalogLanguage: CatalogLanguage
   onboardingComplete: boolean
+  collectionFilterPresets?: CollectionFilterPreset[]
 }
 
 interface BackupMediaReference {
@@ -63,6 +70,7 @@ interface FullBackupManifest {
   profileMedia: Array<BackupMediaReference & { key: ProfileMediaKey }>
   cardImages: BackupCardImageReference[]
   pendingCollectionSyncChanges: CollectionSyncChange[]
+  collectionHistory: CollectionHistoryEntry[]
 }
 
 export interface FullBackupDependencies {
@@ -72,6 +80,9 @@ export interface FullBackupDependencies {
     listSyncChanges(): Promise<CollectionSyncChange[]>
     validateSyncChanges(value: unknown): CollectionSyncChange[]
     restoreSyncChanges(value: unknown): Promise<void>
+    listAllHistory(): Promise<CollectionHistoryEntry[]>
+    validateHistory(value: unknown): CollectionHistoryEntry[]
+    restoreHistory(value: unknown): Promise<void>
   }
   profile: {
     get(): CollectorProfile
@@ -251,7 +262,12 @@ function validateManifest(value: unknown): FullBackupManifest {
   const cardImageValues = isRecord(value) && Array.isArray(value.cardImages) ? value.cardImages : []
   if (!isRecord(value)
     || value.format !== BACKUP_FORMAT
-    || (value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== BACKUP_VERSION)
+    || !(value.version === 2
+      || value.version === 3
+      || value.version === 4
+      || value.version === 5
+      || value.version === 6
+      || value.version === BACKUP_VERSION)
     || typeof value.exportedAt !== 'string'
     || !Number.isFinite(Date.parse(value.exportedAt))
     || !isRecord(value.collection)
@@ -271,16 +287,26 @@ function validateManifest(value: unknown): FullBackupManifest {
     || typeof value.preferences.onboardingComplete !== 'boolean'
     || !Array.isArray(value.profileMedia)
     || !Array.isArray(value.cardImages)
-    || ((value.version === 3 || value.version === 4 || value.version === BACKUP_VERSION)
+    || ((value.version === 3 || value.version === 4 || value.version === 5
+      || value.version === 6 || value.version === BACKUP_VERSION)
       && !Array.isArray(value.pendingCollectionSyncChanges))
-    || ((value.version === 4 || value.version === BACKUP_VERSION)
+    || ((value.version === 4 || value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION)
       && (!Array.isArray(value.wishlist)
         || !value.wishlist.every(isFavorite)
         || !isTradeQuantities(value.tradeQuantities)))
-    || (value.version === BACKUP_VERSION
+    || ((value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION)
       && (!Array.isArray(value.decks) || !Array.isArray(value.expansionPlans)))) {
     throw new Error('O arquivo não é um backup completo CardDex compatível')
   }
+  if ((value.version === 6 || value.version === BACKUP_VERSION) && !Array.isArray(value.collectionHistory)) {
+    throw new Error('O arquivo não é um backup completo CardDex compatível')
+  }
+  if (value.version === BACKUP_VERSION && !Array.isArray(value.preferences.collectionFilterPresets)) {
+    throw new Error('O arquivo não é um backup completo CardDex compatível')
+  }
+  const collectionFilterPresets = value.preferences.collectionFilterPresets === undefined
+    ? undefined
+    : validateCollectionFilterPresets(value.preferences.collectionFilterPresets)
   const profileMedia = profileMediaValues.filter(isProfileMediaReference)
   const cardImages = cardImageValues.filter(isCardImageReference)
   const profileMediaKeys = new Set(profileMedia.map((entry) => entry.key))
@@ -304,25 +330,31 @@ function validateManifest(value: unknown): FullBackupManifest {
     },
     profile: value.profile,
     favorites: value.favorites,
-    wishlist: value.version === 4 || value.version === BACKUP_VERSION
+    wishlist: value.version === 4 || value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION
       ? value.wishlist as FavoriteCard[]
       : [],
-    tradeQuantities: value.version === 4 || value.version === BACKUP_VERSION
+    tradeQuantities: value.version === 4 || value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION
       ? value.tradeQuantities as TradeQuantities
       : {},
     comparison: value.comparison,
-    decks: value.version === BACKUP_VERSION ? value.decks as LocalDeck[] : [],
-    expansionPlans: value.version === BACKUP_VERSION
+    decks: value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION
+      ? value.decks as LocalDeck[]
+      : [],
+    expansionPlans: value.version === 5 || value.version === 6 || value.version === BACKUP_VERSION
       ? value.expansionPlans as CollectionExpansionPlan[]
       : [],
     preferences: {
       theme: value.preferences.theme,
       catalogLanguage: value.preferences.catalogLanguage,
       onboardingComplete: value.preferences.onboardingComplete,
+      collectionFilterPresets,
     },
     profileMedia,
     cardImages,
     pendingCollectionSyncChanges: value.version === 2 ? [] : value.pendingCollectionSyncChanges as CollectionSyncChange[],
+    collectionHistory: value.version === 6 || value.version === BACKUP_VERSION
+      ? value.collectionHistory as CollectionHistoryEntry[]
+      : [],
   }
 }
 
@@ -342,13 +374,19 @@ export class FullBackupService {
       preferences: {
         read: () => {
           const { theme, catalogLanguage, onboardingComplete } = useAppStore.getState()
-          return { theme, catalogLanguage, onboardingComplete }
+          return {
+            theme,
+            catalogLanguage,
+            onboardingComplete,
+            collectionFilterPresets: listCollectionFilterPresets(),
+          }
         },
-        write: ({ theme, catalogLanguage, onboardingComplete }) => {
+        write: ({ theme, catalogLanguage, onboardingComplete, collectionFilterPresets }) => {
           const state = useAppStore.getState()
           state.setTheme(theme)
           state.setCatalogLanguage(catalogLanguage)
           state.setOnboardingComplete(onboardingComplete)
+          if (collectionFilterPresets) restoreCollectionFilterPresets(collectionFilterPresets)
         },
       },
       profileMedia: profileMediaService,
@@ -362,6 +400,7 @@ export class FullBackupService {
       profileMedia,
       cardImages,
       pendingCollectionSyncChanges,
+      collectionHistory,
       decks,
       expansionPlans,
     ] = await Promise.all([
@@ -369,6 +408,7 @@ export class FullBackupService {
       this.dependencies.profileMedia.exportAll(),
       this.dependencies.cardImages.exportAll(),
       this.dependencies.collection.listSyncChanges(),
+      this.dependencies.collection.listAllHistory(),
       Promise.resolve(this.dependencies.decks.list()),
       Promise.resolve(this.dependencies.expansionPlans.list()),
     ])
@@ -421,6 +461,7 @@ export class FullBackupService {
       profileMedia: profileReferences,
       cardImages: cardImageReferences,
       pendingCollectionSyncChanges,
+      collectionHistory,
     }
     files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
     const archive = await createArchive(files)
@@ -473,6 +514,7 @@ export class FullBackupService {
     const pendingCollectionSyncChanges = this.dependencies.collection.validateSyncChanges(
       manifest.pendingCollectionSyncChanges,
     )
+    const collectionHistory = this.dependencies.collection.validateHistory(manifest.collectionHistory)
     const decks = this.dependencies.decks.validateBackup(manifest.decks)
     const expansionPlans = this.dependencies.expansionPlans.validateBackup(manifest.expansionPlans)
 
@@ -481,6 +523,7 @@ export class FullBackupService {
     if (shouldRestore('collection')) {
       itemCount = await this.dependencies.collection.restoreBackup(manifest.collection)
       await this.dependencies.collection.restoreSyncChanges(pendingCollectionSyncChanges)
+      await this.dependencies.collection.restoreHistory(collectionHistory)
     }
     if (shouldRestore('profile')) this.dependencies.profile.save(manifest.profile)
     if (shouldRestore('personalData')) {

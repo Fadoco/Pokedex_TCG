@@ -67,6 +67,20 @@ export function ScannerPage() {
       setBatchSuccess(`${count} leitura(s) adicionada(s) à coleção. Cópias existentes foram somadas.`)
     },
   })
+  const addScannedMutation = useMutation({
+    mutationFn: async (card: CatalogCard) => {
+      await collectionService.addCopies([card])
+      return card
+    },
+    onSuccess: async (card) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+      ])
+      setBatchSuccess(`${card.name} adicionada à coleção. Revise os detalhes de posse na tela da coleção.`)
+    },
+  })
 
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl)
@@ -300,26 +314,35 @@ export function ScannerPage() {
             {cards.length === 0 && <p>Edite o texto reconhecido ou sincronize o idioma escolhido no Catalogo.</p>}
             <div className="scanner-result-list">
               {cards.map((card) => (
-                <button
-                  type="button"
-                  className="scanner-result-card"
-                  key={`${card.source}-${card.language}-${card.id}`}
-                  onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
-                >
-                  <CardArtwork
-                    source={card.source}
-                    cardId={card.id}
-                    language={card.language}
-                    fallbackUrl={card.imageSmall}
-                    alt={card.name}
-                    placeholderClassName="scanner-result-placeholder"
-                  />
-                  <span><strong>{card.name}</strong><small>{card.setName ?? 'Colecao nao informada'} · {card.localNumber}</small></span>
-                </button>
+                  <article className="scanner-result-entry" key={`${card.source}-${card.language}-${card.id}`}>
+                    <button
+                      type="button"
+                      className="scanner-result-card"
+                      onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
+                    >
+                      <CardArtwork
+                        source={card.source}
+                        cardId={card.id}
+                        language={card.language}
+                        fallbackUrl={card.imageSmall}
+                        alt={card.name}
+                        placeholderClassName="scanner-result-placeholder"
+                      />
+                      <span><strong>{card.name}</strong><small>{card.setName ?? 'Colecao nao informada'} · {card.localNumber} · {card.language.toUpperCase()}</small></span>
+                    </button>
+                    <IonButton
+                      size="small"
+                      disabled={addScannedMutation.isPending}
+                      onClick={() => addScannedMutation.mutate(card)}
+                    >
+                      Adicionar esta correspondência
+                    </IonButton>
+                  </article>
               ))}
             </div>
           </section>
         )}
+        {addScannedMutation.isError && <p className="form-error" role="alert">{addScannedMutation.error.message}</p>}
         {batchSuccess && <p className="success-note" role="status">{batchSuccess}</p>}
         {batchResults.length > 0 && (
           <section className="scanner-batch" aria-live="polite">

@@ -32,6 +32,17 @@ export interface CollectionSyncChange {
   item?: UserCollectionItem
 }
 
+export interface CollectionHistoryEntry {
+  id: string
+  itemKey: string
+  name: string
+  action: 'added' | 'updated' | 'removed'
+  origin: 'this-device' | 'other-device'
+  syncState: 'local' | 'pending' | 'synced' | 'received'
+  changedAt: string
+  snapshot: Pick<UserCollectionItem, 'quantity' | 'condition' | 'finish' | 'language' | 'setName' | 'cardNumber' | 'category' | 'storageLocation'>
+}
+
 export type CollectionSortMode = 'recent' | 'name' | 'rarity' | 'quantity'
 
 export interface CollectionSearchCursor {

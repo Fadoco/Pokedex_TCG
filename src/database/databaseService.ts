@@ -13,6 +13,7 @@ import type {
   CollectionSearchOptions,
   CollectionSearchResult,
   CollectionSummary,
+  CollectionHistoryEntry,
   CollectionSyncChange,
   UserCollectionItem,
 } from '../interfaces/collection'
@@ -33,6 +34,7 @@ interface DatabaseAdapter {
   savePriceHistory(card: CatalogCard, entries: PriceHistoryEntry[]): Promise<void>
   getPriceHistory(card: CardReference): Promise<PriceHistoryEntry[]>
   listCollectionItems(): Promise<UserCollectionItem[]>
+  getCollectionItem(key: string): Promise<UserCollectionItem | undefined>
   searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult>
   getCollectionSummary(): Promise<CollectionSummary>
   upsertCollectionItems(items: UserCollectionItem[]): Promise<void>
@@ -40,6 +42,10 @@ interface DatabaseAdapter {
   listCollectionSyncChanges(): Promise<CollectionSyncChange[]>
   queueCollectionSyncChanges(changes: CollectionSyncChange[]): Promise<void>
   removeCollectionSyncChange(key: string, expectedUpdatedAt: string): Promise<void>
+  addCollectionHistoryEntries(entries: CollectionHistoryEntry[]): Promise<void>
+  listCollectionHistory(itemKey: string, limit?: number): Promise<CollectionHistoryEntry[]>
+  listAllCollectionHistory(): Promise<CollectionHistoryEntry[]>
+  markCollectionHistorySynced(itemKey: string): Promise<void>
 }
 
 function normalizeDbCard(row: Record<string, unknown>): CatalogCard {
@@ -421,6 +427,18 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     return (result.values ?? []).map(normalizeCollectionRow)
   }
 
+  async getCollectionItem(key: string) {
+    const result = await this.getDb().query(
+      `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
+        card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
+        purchase_currency, storage_location, notes, category, types_json, updated_at
+       FROM collection_items WHERE item_key = ? LIMIT 1`,
+      [key],
+    )
+    const row = result.values?.[0]
+    return row ? normalizeCollectionRow(row) : undefined
+  }
+
   async searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
     const db = this.getDb()
     const where: string[] = []
@@ -624,6 +642,69 @@ class NativeSqliteAdapter implements DatabaseAdapter {
       [key, expectedUpdatedAt],
     )
   }
+
+  async addCollectionHistoryEntries(entries: CollectionHistoryEntry[]) {
+    if (entries.length === 0) return
+    const db = this.getDb()
+    await db.executeSet(entries.map((entry) => ({
+      statement: `INSERT OR IGNORE INTO collection_history
+        (id, item_key, name, action, origin, sync_state, changed_at, snapshot_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      values: [
+        entry.id,
+        entry.itemKey,
+        entry.name,
+        entry.action,
+        entry.origin,
+        entry.syncState,
+        entry.changedAt,
+        JSON.stringify(entry.snapshot),
+      ],
+    })))
+    await db.run('DELETE FROM collection_history WHERE id NOT IN (SELECT id FROM collection_history ORDER BY changed_at DESC LIMIT 1000)')
+  }
+
+  async listCollectionHistory(itemKey: string, limit = 100) {
+    const result = await this.getDb().query(
+      `SELECT id, item_key, name, action, origin, sync_state, changed_at, snapshot_json
+       FROM collection_history WHERE item_key = ? ORDER BY changed_at DESC LIMIT ?`,
+      [itemKey, Math.min(Math.max(1, limit), 1000)],
+    )
+    return (result.values ?? []).map((row) => ({
+      id: String(row.id),
+      itemKey: String(row.item_key),
+      name: String(row.name),
+      action: String(row.action) as CollectionHistoryEntry['action'],
+      origin: String(row.origin) as CollectionHistoryEntry['origin'],
+      syncState: String(row.sync_state) as CollectionHistoryEntry['syncState'],
+      changedAt: String(row.changed_at),
+      snapshot: JSON.parse(String(row.snapshot_json)) as CollectionHistoryEntry['snapshot'],
+    }))
+  }
+
+  async listAllCollectionHistory() {
+    const result = await this.getDb().query(
+      `SELECT id, item_key, name, action, origin, sync_state, changed_at, snapshot_json
+       FROM collection_history ORDER BY changed_at DESC LIMIT 1000`,
+    )
+    return (result.values ?? []).map((row) => ({
+      id: String(row.id),
+      itemKey: String(row.item_key),
+      name: String(row.name),
+      action: String(row.action) as CollectionHistoryEntry['action'],
+      origin: String(row.origin) as CollectionHistoryEntry['origin'],
+      syncState: String(row.sync_state) as CollectionHistoryEntry['syncState'],
+      changedAt: String(row.changed_at),
+      snapshot: JSON.parse(String(row.snapshot_json)) as CollectionHistoryEntry['snapshot'],
+    }))
+  }
+
+  async markCollectionHistorySynced(itemKey: string) {
+    await this.getDb().run(
+      "UPDATE collection_history SET sync_state = 'synced' WHERE item_key = ? AND sync_state IN ('local', 'pending')",
+      [itemKey],
+    )
+  }
 }
 
 interface IndexedPriceHistoryEntry extends PriceHistoryEntry {
@@ -636,7 +717,7 @@ class WebStorageAdapter implements DatabaseAdapter {
 
   async initialize() {
     this.database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('pokedex-tcg', 11)
+      const request = indexedDB.open('pokedex-tcg', 12)
       let blockedTimer: number | undefined
       const clearBlockedTimer = () => {
         if (blockedTimer !== undefined) window.clearTimeout(blockedTimer)
@@ -713,6 +794,11 @@ class WebStorageAdapter implements DatabaseAdapter {
         }
         if (!database.objectStoreNames.contains('collection-sync-outbox')) {
           database.createObjectStore('collection-sync-outbox', { keyPath: 'key' })
+        }
+        if (!database.objectStoreNames.contains('collection-history')) {
+          const store = database.createObjectStore('collection-history', { keyPath: 'id' })
+          store.createIndex('itemKey', 'itemKey')
+          store.createIndex('changedAt', 'changedAt')
         }
         if (!database.objectStoreNames.contains('profile-media')) {
           database.createObjectStore('profile-media', { keyPath: 'key' })
@@ -983,6 +1069,17 @@ class WebStorageAdapter implements DatabaseAdapter {
     })
   }
 
+  async getCollectionItem(key: string) {
+    return new Promise<UserCollectionItem | undefined>((resolve, reject) => {
+      const request = this.getDb().transaction('collection-items', 'readonly')
+        .objectStore('collection-items').get(key)
+      request.onsuccess = () => resolve(request.result
+        ? normalizeIndexedCollectionItem(request.result as UserCollectionItem)
+        : undefined)
+      request.onerror = () => reject(request.error)
+    })
+  }
+
   async searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
     const pageSize = Math.min(Math.max(1, options.pageSize), 100)
     const sort = options.sort ?? 'recent'
@@ -1163,6 +1260,82 @@ class WebStorageAdapter implements DatabaseAdapter {
       transaction.onabort = () => reject(transaction.error ?? new Error('Fila de sincronizacao foi cancelada'))
     })
   }
+
+  async addCollectionHistoryEntries(entries: CollectionHistoryEntry[]) {
+    if (entries.length === 0) return
+    const database = this.getDb()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('collection-history', 'readwrite')
+      const store = transaction.objectStore('collection-history')
+      entries.forEach((entry) => store.put(entry))
+      const count = store.count()
+      count.onsuccess = () => {
+        let excess = count.result - 1000
+        if (excess <= 0) return
+        const cursorRequest = store.index('changedAt').openCursor()
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result
+          if (!cursor || excess <= 0) return
+          cursor.delete()
+          excess -= 1
+          cursor.continue()
+        }
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Gravacao do historico da colecao foi cancelada'))
+    })
+  }
+
+  async listCollectionHistory(itemKey: string, limit = 100) {
+    return new Promise<CollectionHistoryEntry[]>((resolve, reject) => {
+      const request = this.getDb().transaction('collection-history', 'readonly')
+        .objectStore('collection-history').index('itemKey').getAll(itemKey)
+      request.onsuccess = () => resolve((request.result as CollectionHistoryEntry[])
+        .sort((left, right) => right.changedAt.localeCompare(left.changedAt))
+        .slice(0, Math.min(Math.max(1, limit), 1000)))
+      request.onerror = () => reject(request.error)
+    })
+  }
+
+  async listAllCollectionHistory() {
+    return new Promise<CollectionHistoryEntry[]>((resolve, reject) => {
+      const transaction = this.getDb().transaction('collection-history', 'readonly')
+      const request = transaction.objectStore('collection-history').index('changedAt').openCursor(null, 'prev')
+      const entries: CollectionHistoryEntry[] = []
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor || entries.length >= 1000) return
+        entries.push(cursor.value as CollectionHistoryEntry)
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.oncomplete = () => resolve(entries)
+      transaction.onerror = () => reject(transaction.error)
+    })
+  }
+
+  async markCollectionHistorySynced(itemKey: string) {
+    const database = this.getDb()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('collection-history', 'readwrite')
+      const store = transaction.objectStore('collection-history')
+      const request = store.index('itemKey').openCursor(itemKey)
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const entry = cursor.value as CollectionHistoryEntry
+        if (entry.syncState === 'local' || entry.syncState === 'pending') {
+          cursor.update({ ...entry, syncState: 'synced' })
+        }
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Atualizacao do historico foi cancelada'))
+    })
+  }
 }
 
 class DatabaseService implements DatabaseAdapter {
@@ -1218,6 +1391,10 @@ class DatabaseService implements DatabaseAdapter {
     return this.adapter.listCollectionItems()
   }
 
+  getCollectionItem(key: string) {
+    return this.adapter.getCollectionItem(key)
+  }
+
   searchCollectionItems(options: CollectionSearchOptions) {
     return this.adapter.searchCollectionItems(options)
   }
@@ -1244,6 +1421,22 @@ class DatabaseService implements DatabaseAdapter {
 
   removeCollectionSyncChange(key: string, expectedUpdatedAt: string) {
     return this.adapter.removeCollectionSyncChange(key, expectedUpdatedAt)
+  }
+
+  addCollectionHistoryEntries(entries: CollectionHistoryEntry[]) {
+    return this.adapter.addCollectionHistoryEntries(entries)
+  }
+
+  listCollectionHistory(itemKey: string, limit?: number) {
+    return this.adapter.listCollectionHistory(itemKey, limit)
+  }
+
+  listAllCollectionHistory() {
+    return this.adapter.listAllCollectionHistory()
+  }
+
+  markCollectionHistorySynced(itemKey: string) {
+    return this.adapter.markCollectionHistorySynced(itemKey)
   }
 }
 

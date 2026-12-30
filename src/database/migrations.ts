@@ -1,4 +1,4 @@
-export const schemaVersion = 8
+export const schemaVersion = 9
 
 export const migrations = [
   `CREATE TABLE IF NOT EXISTS app_settings (
@@ -114,6 +114,20 @@ export const migrations = [
     deleted INTEGER NOT NULL,
     item_json TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS collection_history (
+    id TEXT PRIMARY KEY,
+    item_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    sync_state TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_history_item_date
+    ON collection_history(item_key, changed_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_history_date
+    ON collection_history(changed_at DESC)`,
   `CREATE TABLE IF NOT EXISTS price_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_name TEXT NOT NULL,

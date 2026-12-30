@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   IonAlert,
@@ -30,12 +30,19 @@ import { cloudShareService } from '../services/firebase/cloudShareService'
 import { shareService } from '../services/shareService'
 import type {
   CardCondition,
+  CollectionHistoryEntry,
   CollectionSearchCursor,
   CollectionSortMode,
   UserCollectionItem,
 } from '../interfaces/collection'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
+import {
+  listCollectionFilterPresets,
+  removeCollectionFilterPreset,
+  saveCollectionFilterPreset,
+  type CollectionFilterPreset,
+} from '../services/collectionFilterPresets'
 
 type ViewMode = 'album' | 'large' | 'compact' | 'list'
 type GroupMode = 'none' | 'set' | 'language' | 'category'
@@ -84,6 +91,7 @@ function CollectionCard({
   selectionMode,
   selected,
   onToggleSelection,
+  onHistory,
 }: {
   item: UserCollectionItem
   mode: ViewMode
@@ -94,6 +102,7 @@ function CollectionCard({
   selectionMode: boolean
   selected: boolean
   onToggleSelection: (key: string, selected: boolean) => void
+  onHistory: (item: UserCollectionItem) => void
 }) {
   const navigate = useNavigate()
   return (
@@ -130,6 +139,7 @@ function CollectionCard({
         )}
         <div className="album-card-actions">
           <button type="button" onClick={() => onEdit(item)}>Editar posse</button>
+          <button type="button" onClick={() => onHistory(item)}>Histórico</button>
           <button
             type="button"
             onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}
@@ -167,6 +177,16 @@ function CollectionCard({
 }
 
 export function CollectionPage() {
+  const [initialFilterPresets] = useState(() => {
+    try {
+      return { presets: listCollectionFilterPresets(), error: null as string | null }
+    } catch (error) {
+      return {
+        presets: [] as CollectionFilterPreset[],
+        error: error instanceof Error ? error.message : 'Não foi possível carregar os filtros salvos',
+      }
+    }
+  })
   const [query, setQuery] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('carddex:collection-view')
@@ -212,6 +232,12 @@ export function CollectionPage() {
   const [applyBatchLocation, setApplyBatchLocation] = useState(false)
   const [batchLocation, setBatchLocation] = useState('')
   const [batchEditMessage, setBatchEditMessage] = useState<string | null>(null)
+  const [filterPresets, setFilterPresets] = useState(initialFilterPresets.presets)
+  const [presetName, setPresetName] = useState('')
+  const [selectedPresetId, setSelectedPresetId] = useState('')
+  const [presetError, setPresetError] = useState<string | null>(initialFilterPresets.error)
+  const [historyItem, setHistoryItem] = useState<UserCollectionItem | null>(null)
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
@@ -251,6 +277,37 @@ export function CollectionPage() {
     queryKey: ['user-collection-summary'],
     queryFn: () => collectionService.getSummary(),
   })
+  const historyQuery = useQuery({
+    queryKey: ['collection-history', historyItem?.key],
+    queryFn: () => {
+      if (!historyItem) throw new Error('Selecione uma carta para consultar o histórico.')
+      return collectionService.listHistory(historyItem.key)
+    },
+    enabled: historyItem !== null,
+  })
+  const syncQueueQuery = useQuery({
+    queryKey: ['collection-sync-outbox'],
+    queryFn: () => collectionService.listSyncChanges(),
+    enabled: historyItem !== null,
+  })
+  const duplicatesQuery = useQuery({
+    queryKey: ['collection-potential-duplicates'],
+    queryFn: () => collectionService.findPotentialDuplicates(),
+    enabled: duplicatesOpen,
+  })
+  useEffect(() => {
+    if (!historyItem) return
+    const refreshHistory = () => {
+      void queryClient.invalidateQueries({ queryKey: ['collection-history', historyItem.key] })
+      void queryClient.invalidateQueries({ queryKey: ['collection-sync-outbox'] })
+    }
+    window.addEventListener('pokedex:collection-changed', refreshHistory)
+    window.addEventListener('pokedex:cloud-sync-status', refreshHistory)
+    return () => {
+      window.removeEventListener('pokedex:collection-changed', refreshHistory)
+      window.removeEventListener('pokedex:cloud-sync-status', refreshHistory)
+    }
+  }, [historyItem, queryClient])
   const tradeQuery = useQuery({
     queryKey: ['trade-quantities'],
     queryFn: () => tradeListService.list(),
@@ -395,6 +452,10 @@ export function CollectionPage() {
     progressLanguage === 'all' || entry.language === progressLanguage
   ))
   const expansionPlans = new Map((expansionPlansQuery.data ?? []).map((plan) => [plan.key, plan]))
+  const historyUser = accountService.currentUser()
+  const collectionSyncEnabled = Boolean(
+    historyUser && localStorage.getItem(`pokedex:cloud-sync:enabled:${historyUser.uid}`) === 'true',
+  )
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') return [['', filteredItems] as const]
@@ -434,6 +495,87 @@ export function CollectionPage() {
     return rows
   }, [columns, groupMode, groupedItems])
 
+  const saveCurrentPreset = () => {
+    try {
+      const preset: CollectionFilterPreset = {
+        id: crypto.randomUUID(),
+        name: presetName,
+        query,
+        condition: conditionFilter,
+        language: languageFilter,
+        rarity: rarityFilter,
+        type: typeFilter,
+        setName: setFilter,
+        category: categoryFilter,
+        finish: finishFilter,
+        duplicatesOnly,
+        groupMode,
+        sortMode,
+      }
+      setFilterPresets(saveCollectionFilterPreset(preset))
+      setSelectedPresetId(preset.id)
+      setPresetName('')
+      setPresetError(null)
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : 'Não foi possível salvar o filtro')
+    }
+  }
+
+  const applyPreset = (presetId: string) => {
+    setSelectedPresetId(presetId)
+    const preset = filterPresets.find((entry) => entry.id === presetId)
+    if (!preset) return
+    scrollElement?.scrollTo({ top: 0 })
+    setQuery(preset.query)
+    setConditionFilter(preset.condition)
+    setLanguageFilter(preset.language)
+    setRarityFilter(preset.rarity)
+    setTypeFilter(preset.type)
+    setSetFilter(preset.setName)
+    setCategoryFilter(preset.category)
+    setFinishFilter(preset.finish)
+    setDuplicatesOnly(preset.duplicatesOnly)
+    setGroupMode(preset.groupMode)
+    setSortMode(preset.sortMode)
+    try {
+      localStorage.setItem('carddex:collection-condition', preset.condition)
+      localStorage.setItem('carddex:collection-language', preset.language)
+      localStorage.setItem('carddex:collection-rarity', preset.rarity)
+      localStorage.setItem('carddex:collection-type', preset.type)
+      localStorage.setItem('carddex:collection-set', preset.setName)
+      localStorage.setItem('carddex:collection-category', preset.category)
+      localStorage.setItem('carddex:collection-finish', preset.finish)
+      localStorage.setItem('carddex:collection-duplicates', String(preset.duplicatesOnly))
+      localStorage.setItem('carddex:collection-group', preset.groupMode)
+      localStorage.setItem('carddex:collection-sort', preset.sortMode)
+      setPresetError(null)
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : 'Não foi possível guardar a preferência do filtro')
+    }
+  }
+
+  const deleteSelectedPreset = () => {
+    try {
+      setFilterPresets(removeCollectionFilterPreset(selectedPresetId))
+      setSelectedPresetId('')
+      setPresetError(null)
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : 'Não foi possível remover o filtro salvo')
+    }
+  }
+
+  const historyIsPending = Boolean(
+    historyItem && syncQueueQuery.data?.some((change) => change.key === historyItem.key),
+  )
+  const latestHistoryEntry = historyQuery.data?.[0]
+  const currentHistorySyncLabel = historyIsPending && collectionSyncEnabled
+    ? 'Aguardando sincronização com a nuvem'
+    : latestHistoryEntry?.syncState === 'synced'
+      ? 'Última alteração sincronizada'
+      : latestHistoryEntry?.syncState === 'received'
+        ? 'Alteração recebida de outro aparelho'
+        : 'Somente neste dispositivo'
+
   const updateEditingItem = (patch: Partial<UserCollectionItem>) => {
     setEditingItem((current) => current ? { ...current, ...patch } : current)
   }
@@ -466,6 +608,7 @@ export function CollectionPage() {
               <IonButton fill="outline" onClick={() => setProgressOpen(true)}>Progresso por expansão</IonButton>
               <IonButton fill="outline" disabled={totalQuantity === 0} onClick={() => navigate('/collection/print')}>Imprimir álbum</IonButton>
               <IonButton fill="outline" onClick={() => navigate('/decks')}>Construtor de decks</IonButton>
+              <IonButton fill="outline" onClick={() => setDuplicatesOpen(true)}>Possíveis duplicatas</IonButton>
               <IonButton
                 fill="outline"
                 disabled={tradeCardCount === 0 || tradeQuery.isError}
@@ -600,6 +743,34 @@ export function CollectionPage() {
                   <IonSelectOption value="none">Sem agrupamento</IonSelectOption>
                 </IonSelect>
               </div>
+              <div className="collection-preset-toolbar">
+                <IonSelect
+                  label="Filtros salvos"
+                  interface="popover"
+                  value={selectedPresetId}
+                  onIonChange={(event) => applyPreset(String(event.detail.value ?? ''))}
+                >
+                  <IonSelectOption value="">Escolher filtro salvo</IonSelectOption>
+                  {filterPresets.map((preset) => (
+                    <IonSelectOption key={preset.id} value={preset.id}>{preset.name}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonInput
+                  aria-label="Nome do filtro salvo"
+                  placeholder="Nome para salvar filtros atuais"
+                  value={presetName}
+                  onIonInput={(event) => setPresetName(String(event.detail.value ?? ''))}
+                />
+                <IonButton fill="outline" disabled={!presetName.trim()} onClick={saveCurrentPreset}>Salvar filtros</IonButton>
+                <IonButton
+                  fill="clear"
+                  color="danger"
+                  disabled={!selectedPresetId}
+                  onClick={deleteSelectedPreset}
+                >
+                  Excluir filtro
+                </IonButton>
+              </div>
               <p className="source-note">O filtro por tipo usa os dados registrados ao adicionar a carta pelo catálogo; cartas antigas sem tipo não são classificadas até serem atualizadas.</p>
               <div className="collection-batch-toolbar">
                 <IonButton
@@ -649,6 +820,7 @@ export function CollectionPage() {
             </div>
 
             {filterStorageError && <p className="form-error">{filterStorageError}</p>}
+            {presetError && <p className="form-error" role="alert">{presetError}</p>}
             {batchEditMessage && <p className="success-note" role="status">{batchEditMessage}</p>}
             {removeMutation.isError && <p className="form-error">{removeMutation.error.message}</p>}
             {saveMutation.isError && <p className="form-error">{saveMutation.error.message}</p>}
@@ -696,6 +868,7 @@ export function CollectionPage() {
                             onRemove={setPendingRemoval}
                             selectionMode={selectionMode}
                             selected={selectedKeys.includes(item.key)}
+                            onHistory={setHistoryItem}
                             onToggleSelection={(key, selected) => setSelectedKeys((current) => (
                               selected ? [...new Set([...current, key])] : current.filter((entry) => entry !== key)
                             ))}
@@ -714,6 +887,112 @@ export function CollectionPage() {
           </>
         )}
       </IonContent>
+
+      <IonModal isOpen={historyItem !== null} onDidDismiss={() => setHistoryItem(null)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Histórico da carta</IonTitle>
+            <IonButton slot="end" fill="clear" onClick={() => setHistoryItem(null)}>Fechar</IonButton>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          {historyItem && (
+            <>
+              <h2>{historyItem.name}</h2>
+              <p>{historyItem.setName ?? 'Coleção não informada'} · {historyItem.cardNumber} · {(historyItem.language ?? 'en').toUpperCase()}</p>
+              <p className="source-note" role="status">
+                Estado atual: {syncQueueQuery.isError ? 'Não foi possível consultar a fila de sincronização' : currentHistorySyncLabel}
+              </p>
+              {historyQuery.isLoading || syncQueueQuery.isLoading ? (
+                <div className="loading-state"><IonSpinner name="crescent" /><span>Consultando histórico...</span></div>
+              ) : historyQuery.isError ? (
+                <p className="form-error" role="alert">{historyQuery.error.message}</p>
+              ) : historyQuery.data?.length ? (
+                <div className="collection-history-list">
+                  {historyQuery.data.map((entry: CollectionHistoryEntry, index) => (
+                    <article className="scanner-batch-entry" key={entry.id}>
+                      <strong>
+                        {entry.action === 'added' ? 'Adicionada' : entry.action === 'updated' ? 'Alterada' : 'Removida'}
+                        {' · '}
+                        {entry.origin === 'other-device' ? 'outro aparelho' : 'neste aparelho'}
+                      </strong>
+                      <span>{new Date(entry.changedAt).toLocaleString('pt-BR')}</span>
+                      <span>
+                        {entry.snapshot.quantity} cópia(s) · {entry.snapshot.condition} · {entry.snapshot.finish}
+                        {' · '}{(entry.snapshot.language ?? 'en').toUpperCase()}
+                      </span>
+                      {(entry.snapshot.category || entry.snapshot.storageLocation) && (
+                        <span>{entry.snapshot.category ?? 'Sem pasta'} · {entry.snapshot.storageLocation ?? 'Local não informado'}</span>
+                      )}
+                      <span>
+                        {index === 0 && historyIsPending && collectionSyncEnabled
+                          ? 'Aguardando sincronização'
+                          : entry.syncState === 'synced'
+                          ? 'Sincronizada'
+                          : entry.syncState === 'received'
+                            ? 'Recebida pela nuvem'
+                            : entry.syncState === 'pending'
+                              ? 'Pendente'
+                              : 'Local'}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="source-note">O histórico começa a ser registrado a partir desta versão; alterações anteriores não foram armazenadas.</p>
+              )}
+              {syncQueueQuery.isError && <p className="form-error" role="alert">{syncQueueQuery.error.message}</p>}
+            </>
+          )}
+        </IonContent>
+      </IonModal>
+
+      <IonModal isOpen={duplicatesOpen} onDidDismiss={() => setDuplicatesOpen(false)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Possíveis duplicatas</IonTitle>
+            <IonButton slot="end" fill="clear" onClick={() => setDuplicatesOpen(false)}>Fechar</IonButton>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <p className="source-note">Grupos sugeridos pela identidade do catálogo ou por nome, expansão e número. Compare idioma, acabamento e impressão; nada será mesclado ou alterado automaticamente.</p>
+          {duplicatesQuery.isLoading ? (
+            <div className="loading-state"><IonSpinner name="crescent" /><span>Comparando cartas...</span></div>
+          ) : duplicatesQuery.isError ? (
+            <p className="form-error" role="alert">{duplicatesQuery.error.message}</p>
+          ) : duplicatesQuery.data?.length ? (
+            duplicatesQuery.data.map((group) => (
+              <section className="scanner-batch-entry" key={group.map((item) => item.key).join('|')}>
+                <h3>{group.length} impressões possivelmente relacionadas</h3>
+                {group.map((item) => (
+                  <article className="scanner-batch-heading" key={item.key}>
+                    <CardArtwork
+                      source={item.source}
+                      cardId={item.cardId}
+                      language={item.language}
+                      fallbackUrl={item.imageSmall}
+                      alt={item.name}
+                      placeholderClassName="scanner-result-placeholder"
+                    />
+                    <span>
+                      {item.name} · {item.setName ?? 'Coleção não informada'} · {item.cardNumber}
+                      {' · '}{(item.language ?? 'en').toUpperCase()} · {item.finish} · {item.quantity} cópia(s)
+                    </span>
+                    <IonButton size="small" fill="clear" onClick={() => {
+                      setDuplicatesOpen(false)
+                      setEditingItem(item)
+                    }}>
+                      Conferir
+                    </IonButton>
+                  </article>
+                ))}
+              </section>
+            ))
+          ) : (
+            <p className="source-note">Nenhum grupo provável foi encontrado com os dados disponíveis.</p>
+          )}
+        </IonContent>
+      </IonModal>
 
       <IonModal isOpen={editingItem !== null} onDidDismiss={() => setEditingItem(null)}>
         <IonHeader>

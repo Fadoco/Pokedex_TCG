@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { unzipSync, zipSync } from 'fflate'
 import { defaultCollectorProfile } from '../interfaces/collector'
-import type { CollectionSyncChange } from '../interfaces/collection'
+import type { CollectionHistoryEntry, CollectionSyncChange } from '../interfaces/collection'
 import type { LocalDeck } from '../interfaces/deck'
 import type { CollectionExpansionPlan } from './collectionPlanService'
 import type { FullBackupDependencies } from './fullBackupService'
@@ -19,6 +19,9 @@ function createDependencies(): FullBackupDependencies {
       listSyncChanges: vi.fn().mockResolvedValue([]),
       validateSyncChanges: vi.fn((changes: unknown) => changes as CollectionSyncChange[]),
       restoreSyncChanges: vi.fn(),
+      listAllHistory: vi.fn().mockResolvedValue([]),
+      validateHistory: vi.fn((entries: unknown) => entries as CollectionHistoryEntry[]),
+      restoreHistory: vi.fn(),
     },
     profile: {
       get: vi.fn().mockReturnValue({
@@ -58,6 +61,7 @@ function createDependencies(): FullBackupDependencies {
         theme: 'dark',
         catalogLanguage: 'en',
         onboardingComplete: false,
+        collectionFilterPresets: [],
       }),
       write: vi.fn(),
     },
@@ -97,6 +101,7 @@ describe('FullBackupService', () => {
       expect.objectContaining({ key: 'avatar', contentType: 'image/png' }),
     ])
     expect(dependencies.collection.restoreSyncChanges).toHaveBeenCalledWith([])
+    expect(dependencies.collection.restoreHistory).toHaveBeenCalledWith([])
     expect(dependencies.cardImages.importAll).toHaveBeenCalledWith([
       expect.objectContaining({ key: 'tcgdex:en:card-1', contentType: 'image/jpeg' }),
     ])
@@ -104,7 +109,40 @@ describe('FullBackupService', () => {
       theme: 'dark',
       catalogLanguage: 'en',
       onboardingComplete: false,
+      collectionFilterPresets: [],
     })
+  })
+
+  it('includes named collection filters in the full backup and restores selected preferences', async () => {
+    const dependencies = createDependencies()
+    const preset = {
+      id: 'preset-1',
+      name: 'Trocas',
+      query: '',
+      condition: 'all',
+      language: 'pt',
+      rarity: 'all',
+      type: 'all',
+      setName: 'all',
+      category: 'Trocas',
+      finish: 'all',
+      duplicatesOnly: true,
+      groupMode: 'category',
+      sortMode: 'quantity',
+    }
+    vi.mocked(dependencies.preferences.read).mockReturnValue({
+      theme: 'dark',
+      catalogLanguage: 'en',
+      onboardingComplete: false,
+      collectionFilterPresets: [preset],
+    })
+    const archive = await new FullBackupService(dependencies).export()
+
+    await new FullBackupService(dependencies).restore(new File([archive], 'filters.zip'))
+
+    expect(dependencies.preferences.write).toHaveBeenCalledWith(expect.objectContaining({
+      collectionFilterPresets: [preset],
+    }))
   })
 
   it('backs up pending collection deletions so they remain syncable after restore', async () => {
@@ -122,6 +160,33 @@ describe('FullBackupService', () => {
 
     expect(dependencies.collection.validateSyncChanges).toHaveBeenCalledWith(pendingChanges)
     expect(dependencies.collection.restoreSyncChanges).toHaveBeenCalledWith(pendingChanges)
+  })
+
+  it('includes and restores collection history with the selected collection section', async () => {
+    const dependencies = createDependencies()
+    const history: CollectionHistoryEntry[] = [{
+      id: 'history-1',
+      itemKey: 'tcgdex:en:card-1',
+      name: 'Pikachu',
+      action: 'added',
+      origin: 'this-device',
+      syncState: 'synced',
+      changedAt: '2026-01-02T00:00:00.000Z',
+      snapshot: {
+        quantity: 1,
+        condition: 'Near Mint',
+        finish: 'Normal',
+        language: 'en',
+        cardNumber: '1',
+      },
+    }]
+    vi.mocked(dependencies.collection.listAllHistory).mockResolvedValue(history)
+    const archive = await new FullBackupService(dependencies).export()
+
+    await new FullBackupService(dependencies).restore(new File([archive], 'history.zip'))
+
+    expect(dependencies.collection.validateHistory).toHaveBeenCalledWith(history)
+    expect(dependencies.collection.restoreHistory).toHaveBeenCalledWith(history)
   })
 
   it('backs up and merges local decks and expansion goals as personal data', async () => {
@@ -171,6 +236,25 @@ describe('FullBackupService', () => {
     await expect(service.restore(new File([legacyBlob], 'carddex-backup-v2.zip')))
       .resolves.toEqual({ itemCount: 0, fullBackup: true })
     expect(dependencies.collection.restoreSyncChanges).toHaveBeenCalledWith([])
+  })
+
+  it('continues to restore version-6 archives without overwriting local saved filters', async () => {
+    const dependencies = createDependencies()
+    const service = new FullBackupService(dependencies)
+    const exported = await service.export()
+    const files = unzipSync(new Uint8Array(await exported.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json'])) as Record<string, unknown>
+    manifest.version = 6
+    const preferences = manifest.preferences as Record<string, unknown>
+    delete preferences.collectionFilterPresets
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    const legacyArchive = zipSync(files)
+
+    await service.restore(new File([new Uint8Array(legacyArchive).buffer], 'carddex-backup-v6.zip'))
+
+    expect(dependencies.preferences.write).toHaveBeenCalledWith(expect.objectContaining({
+      collectionFilterPresets: undefined,
+    }))
   })
 
   it('backs up and merges local wishlist and trade quantities', async () => {

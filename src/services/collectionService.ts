@@ -2,6 +2,7 @@ import type {
   CollectionSearchOptions,
   CollectionSearchResult,
   CollectionSummary,
+  CollectionHistoryEntry,
   CollectionSyncChange,
   UserCollectionItem,
 } from '../interfaces/collection'
@@ -12,6 +13,7 @@ import { createCollectionSearchCursor, normalizeCollectionSearchCursor } from '.
 
 const STORAGE_KEY = 'pokedex:user-collection:v1'
 const BACKUP_VERSION = 1
+let lastHistoryTimestamp = 0
 
 interface CollectionBackup {
   version: number
@@ -26,6 +28,7 @@ export interface CollectionCsvImportResult {
 
 interface CollectionStorage {
   listCollectionItems(): Promise<UserCollectionItem[]>
+  getCollectionItem(key: string): Promise<UserCollectionItem | undefined>
   searchCollectionItems?(options: CollectionSearchOptions): Promise<CollectionSearchResult>
   getCollectionSummary?(): Promise<CollectionSummary>
   upsertCollectionItems(items: UserCollectionItem[]): Promise<void>
@@ -33,6 +36,10 @@ interface CollectionStorage {
   queueCollectionSyncChanges?(changes: CollectionSyncChange[]): Promise<void>
   listCollectionSyncChanges?(): Promise<CollectionSyncChange[]>
   removeCollectionSyncChange?(key: string, expectedUpdatedAt: string): Promise<void>
+  addCollectionHistoryEntries(entries: CollectionHistoryEntry[]): Promise<void>
+  listCollectionHistory(itemKey: string, limit?: number): Promise<CollectionHistoryEntry[]>
+  listAllCollectionHistory(): Promise<CollectionHistoryEntry[]>
+  markCollectionHistorySynced(itemKey: string): Promise<void>
 }
 
 function cardKey(source: CatalogCard['source'], id: string, language = 'en') {
@@ -162,6 +169,57 @@ function isValidAcquisitionDate(value: string) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
+function historySnapshot(item: UserCollectionItem): CollectionHistoryEntry['snapshot'] {
+  return {
+    quantity: item.quantity,
+    condition: item.condition,
+    finish: item.finish,
+    language: item.language ?? 'en',
+    setName: item.setName,
+    cardNumber: item.cardNumber,
+    category: item.category,
+    storageLocation: item.storageLocation,
+  }
+}
+
+function historyEntry(
+  item: UserCollectionItem,
+  action: CollectionHistoryEntry['action'],
+  origin: CollectionHistoryEntry['origin'] = 'this-device',
+): CollectionHistoryEntry {
+  lastHistoryTimestamp = Math.max(Date.now(), lastHistoryTimestamp + 1)
+  return {
+    id: crypto.randomUUID(),
+    itemKey: item.key,
+    name: item.name,
+    action,
+    origin,
+    syncState: origin === 'other-device' ? 'received' : 'local',
+    changedAt: new Date(lastHistoryTimestamp).toISOString(),
+    snapshot: historySnapshot(item),
+  }
+}
+
+function htmlEscape(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character] ?? character)
+}
+
+function safeImageUrl(value: string | undefined) {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export class CollectionService {
   private migration: Promise<void> | null = null
   private readonly storage: CollectionStorage
@@ -197,10 +255,21 @@ export class CollectionService {
     if (legacyItems.every((item) => migratedKeys.has(item.key))) localStorage.removeItem(STORAGE_KEY)
   }
 
-  private async queueSyncChanges(changes: CollectionSyncChange[]) {
-    if (changes.length === 0) return
-    await this.storage.queueCollectionSyncChanges?.(changes)
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:collection-changed'))
+  private async queueSyncChanges(changes: CollectionSyncChange[], history: CollectionHistoryEntry[] = []) {
+    if (changes.length === 0) {
+      await this.recordHistory(history)
+      return
+    }
+    try {
+      await this.storage.queueCollectionSyncChanges?.(changes)
+      await this.recordHistory(history)
+    } finally {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:collection-changed'))
+    }
+  }
+
+  private async recordHistory(entries: CollectionHistoryEntry[]) {
+    if (entries.length > 0) await this.storage.addCollectionHistoryEntries(entries)
   }
 
   async list(): Promise<UserCollectionItem[]> {
@@ -314,8 +383,12 @@ export class CollectionService {
       key: cardKey(item.source, item.cardId, language),
       updatedAt: new Date().toISOString(),
     }
+    const previous = await this.storage.getCollectionItem(saved.key)
     await this.storage.upsertCollectionItems([saved])
-    await this.queueSyncChanges([{ key: saved.key, updatedAt: saved.updatedAt, deleted: false, item: saved }])
+    await this.queueSyncChanges(
+      [{ key: saved.key, updatedAt: saved.updatedAt, deleted: false, item: saved }],
+      [historyEntry(saved, previous ? 'updated' : 'added')],
+    )
     return saved
   }
 
@@ -342,12 +415,15 @@ export class CollectionService {
     if (updatedItems.length === 0) throw new Error('As cartas selecionadas não estão mais na coleção')
 
     await this.storage.upsertCollectionItems(updatedItems)
-    await this.queueSyncChanges(updatedItems.map((item) => ({
-      key: item.key,
-      updatedAt: item.updatedAt,
-      deleted: false,
-      item,
-    })))
+    await this.queueSyncChanges(
+      updatedItems.map((item) => ({
+        key: item.key,
+        updatedAt: item.updatedAt,
+        deleted: false,
+        item,
+      })),
+      updatedItems.map((item) => historyEntry(item, 'updated')),
+    )
     return updatedItems
   }
 
@@ -390,29 +466,172 @@ export class CollectionService {
     })
 
     await this.storage.upsertCollectionItems(savedItems)
-    await this.queueSyncChanges(savedItems.map((item) => ({
-      key: item.key,
-      updatedAt: item.updatedAt,
-      deleted: false,
-      item,
-    })))
+    await this.queueSyncChanges(
+      savedItems.map((item) => ({
+        key: item.key,
+        updatedAt: item.updatedAt,
+        deleted: false,
+        item,
+      })),
+      savedItems.map((item) => historyEntry(
+        item,
+        existingItems.has(item.key) ? 'updated' : 'added',
+      )),
+    )
     return savedItems
   }
 
   async remove(key: string): Promise<void> {
     await this.ensureLegacyMigration()
+    const existing = await this.storage.getCollectionItem(key)
     await this.storage.removeCollectionItem(key)
-    await this.queueSyncChanges([{ key, updatedAt: new Date().toISOString(), deleted: true }])
+    await this.queueSyncChanges(
+      [{ key, updatedAt: new Date().toISOString(), deleted: true }],
+      existing ? [historyEntry(existing, 'removed')] : [],
+    )
   }
 
   async applyRemoteItem(item: UserCollectionItem): Promise<void> {
     await this.ensureLegacyMigration()
+    const previous = await this.storage.getCollectionItem(item.key)
     await this.storage.upsertCollectionItems([item])
+    await this.recordHistory([historyEntry(item, previous ? 'updated' : 'added', 'other-device')])
   }
 
   async applyRemoteDeletion(key: string): Promise<void> {
     await this.ensureLegacyMigration()
+    const existing = await this.storage.getCollectionItem(key)
     await this.storage.removeCollectionItem(key)
+    if (existing) await this.recordHistory([historyEntry(existing, 'removed', 'other-device')])
+  }
+
+  async listHistory(itemKey: string, limit = 100) {
+    return this.storage.listCollectionHistory(itemKey, limit)
+  }
+
+  async listAllHistory() {
+    return this.storage.listAllCollectionHistory()
+  }
+
+  async markHistorySynced(itemKey: string) {
+    await this.storage.markCollectionHistorySynced(itemKey)
+  }
+
+  validateHistory(value: unknown): CollectionHistoryEntry[] {
+    if (!Array.isArray(value) || value.length > 1000) {
+      throw new Error('O histórico da coleção no backup é inválido')
+    }
+    return value.map((entry) => {
+      if (typeof entry !== 'object' || entry === null) {
+        throw new Error('O histórico da coleção no backup contém um registro inválido')
+      }
+      const candidate = entry as Partial<CollectionHistoryEntry>
+      const snapshot = candidate.snapshot
+      if (typeof candidate.id !== 'string'
+        || typeof candidate.itemKey !== 'string'
+        || typeof candidate.name !== 'string'
+        || !['added', 'updated', 'removed'].includes(String(candidate.action))
+        || !['this-device', 'other-device'].includes(String(candidate.origin))
+        || !['local', 'pending', 'synced', 'received'].includes(String(candidate.syncState))
+        || typeof candidate.changedAt !== 'string'
+        || !Number.isFinite(Date.parse(candidate.changedAt))
+        || typeof snapshot !== 'object'
+        || snapshot === null
+        || !Number.isInteger(snapshot.quantity)
+        || !isCondition(snapshot.condition)
+        || typeof snapshot.finish !== 'string'
+        || typeof snapshot.language !== 'string') {
+        throw new Error('O histórico da coleção no backup contém um registro inválido')
+      }
+      return candidate as CollectionHistoryEntry
+    })
+  }
+
+  async restoreHistory(value: unknown) {
+    await this.recordHistory(this.validateHistory(value))
+  }
+
+  async findPotentialDuplicates(): Promise<UserCollectionItem[][]> {
+    const items = await this.list()
+    const parents = items.map((_, index) => index)
+    const firstBySignature = new Map<string, number>()
+    const findRoot = (index: number): number => {
+      if (parents[index] !== index) parents[index] = findRoot(parents[index])
+      return parents[index]
+    }
+    const joinBySignature = (signature: string, index: number) => {
+      const first = firstBySignature.get(signature)
+      if (first === undefined) {
+        firstBySignature.set(signature, index)
+        return
+      }
+      const firstRoot = findRoot(first)
+      const currentRoot = findRoot(index)
+      if (firstRoot !== currentRoot) parents[currentRoot] = firstRoot
+    }
+    const normalize = (value: string) => value
+      .normalize('NFKD')
+      .replace(/\p{Diacritic}/gu, '')
+      .trim()
+      .toLocaleLowerCase()
+
+    items.forEach((item, index) => {
+      if (item.cardId) joinBySignature(`id:${item.source}:${normalize(item.cardId)}`, index)
+      if (item.name && item.setName && item.cardNumber) {
+        joinBySignature(
+          `details:${[item.name, item.setName, item.cardNumber].map(normalize).join('|')}`,
+          index,
+        )
+      }
+    })
+
+    const groups = new Map<number, UserCollectionItem[]>()
+    items.forEach((item, index) => {
+      const root = findRoot(index)
+      const group = groups.get(root)
+      if (group) group.push(item)
+      else groups.set(root, [item])
+    })
+    return [...groups.values()]
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort((left, right) => (
+        (left.language ?? 'en').localeCompare(right.language ?? 'en') || left.key.localeCompare(right.key)
+      )))
+      .sort((left, right) => left[0].name.localeCompare(right[0].name))
+  }
+
+  async createInsuranceReport(): Promise<string> {
+    const items = await this.list()
+    const rows = items.map((item) => {
+      const image = safeImageUrl(item.imageSmall)
+      const imageCell = image
+        ? `<img src="${htmlEscape(image)}" alt="" loading="lazy">`
+        : '<span>Sem imagem</span>'
+      return `<tr><td>${imageCell}</td><td>${htmlEscape(item.name)}</td><td>${htmlEscape(item.setName ?? '—')}</td><td>${htmlEscape(item.cardNumber || '—')}</td><td>${htmlEscape((item.language ?? 'en').toUpperCase())}</td><td>${item.quantity}</td><td>${htmlEscape(item.condition)}</td><td>${htmlEscape(item.finish)}</td><td>${htmlEscape(item.category ?? '—')}</td><td>${htmlEscape(item.storageLocation ?? '—')}</td></tr>`
+    })
+    const quantity = items.reduce((total, item) => total + item.quantity, 0)
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventário CardDex</title>
+<style>
+body{font:14px system-ui,sans-serif;color:#17202a;margin:24px}h1{margin-bottom:4px}
+p{color:#52616b}.summary{display:flex;gap:24px;margin:20px 0}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccd3d8;padding:8px;text-align:left}
+th{background:#f1f4f6}td:first-child{width:54px}img{width:44px;height:62px;object-fit:contain}
+@media print{body{margin:8mm}tr{break-inside:avoid}th{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<h1>Inventário da coleção CardDex</h1>
+<p>Gerado em ${htmlEscape(new Date().toLocaleString('pt-BR'))}. Este inventário registra itens informados pelo colecionador; não representa avaliação nem preço de mercado.</p>
+<div class="summary"><strong>${items.length} cartas únicas</strong><strong>${quantity} exemplares</strong></div>
+<table><thead><tr><th>Imagem</th><th>Carta</th><th>Expansão</th><th>Número</th><th>Idioma</th><th>Qtd.</th><th>Conservação</th><th>Acabamento</th><th>Pasta/etiqueta</th><th>Local</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+<p>As miniaturas usam imagens do catálogo e podem exigir conexão com a internet.</p>
+</body>
+</html>`
   }
 
   async clearSyncChange(key: string, expectedUpdatedAt: string): Promise<void> {
@@ -540,12 +759,15 @@ export class CollectionService {
 
     if (imported.length > 0) {
       await this.storage.upsertCollectionItems(imported)
-      await this.queueSyncChanges(imported.map((item) => ({
-        key: item.key,
-        updatedAt: item.updatedAt,
-        deleted: false,
-        item,
-      })))
+      await this.queueSyncChanges(
+        imported.map((item) => ({
+          key: item.key,
+          updatedAt: item.updatedAt,
+          deleted: false,
+          item,
+        })),
+        imported.map((item) => historyEntry(item, 'added')),
+      )
     }
     return {
       added: imported.length,
@@ -575,13 +797,20 @@ export class CollectionService {
     const items = backup.items.map((entry) => normalizeItem(entry))
     const deduplicated = new Map(items.map((item) => [item.key, item]))
     const restored = [...deduplicated.values()]
+    const existingKeys = new Set((await this.storage.listCollectionItems()).map((item) => item.key))
     await this.storage.upsertCollectionItems(restored)
-    await this.queueSyncChanges(restored.map((item) => ({
-      key: item.key,
-      updatedAt: item.updatedAt,
-      deleted: false,
-      item,
-    })))
+    await this.queueSyncChanges(
+      restored.map((item) => ({
+        key: item.key,
+        updatedAt: item.updatedAt,
+        deleted: false,
+        item,
+      })),
+      restored.map((item) => historyEntry(
+        item,
+        existingKeys.has(item.key) ? 'updated' : 'added',
+      )),
+    )
     return items.length
   }
 }

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CollectionSyncChange, UserCollectionItem } from '../interfaces/collection'
+import type { CollectionHistoryEntry } from '../interfaces/collection'
 import { CollectionService } from './collectionService'
 
 const storage = new Map<string, string>()
 const items = new Map<string, UserCollectionItem>()
 const syncChanges = new Map<string, CollectionSyncChange>()
+const history = new Map<string, CollectionHistoryEntry>()
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => storage.get(key) ?? null,
   setItem: (key: string, value: string) => storage.set(key, value),
@@ -14,6 +16,9 @@ vi.stubGlobal('localStorage', {
 const collectionStorage = {
   async listCollectionItems() {
     return [...items.values()]
+  },
+  async getCollectionItem(key: string) {
+    return items.get(key)
   },
   async upsertCollectionItems(entries: UserCollectionItem[]) {
     entries.forEach((entry) => items.set(entry.key, entry))
@@ -26,6 +31,25 @@ const collectionStorage = {
   },
   async removeCollectionSyncChange(key: string, expectedUpdatedAt: string) {
     if (syncChanges.get(key)?.updatedAt === expectedUpdatedAt) syncChanges.delete(key)
+  },
+  async addCollectionHistoryEntries(entries: CollectionHistoryEntry[]) {
+    entries.forEach((entry) => history.set(entry.id, entry))
+  },
+  async listCollectionHistory(itemKey: string, limit = 100) {
+    return [...history.values()]
+      .filter((entry) => entry.itemKey === itemKey)
+      .sort((left, right) => right.changedAt.localeCompare(left.changedAt))
+      .slice(0, limit)
+  },
+  async listAllCollectionHistory() {
+    return [...history.values()]
+  },
+  async markCollectionHistorySynced(itemKey: string) {
+    for (const [id, entry] of history) {
+      if (entry.itemKey === itemKey && (entry.syncState === 'local' || entry.syncState === 'pending')) {
+        history.set(id, { ...entry, syncState: 'synced' })
+      }
+    }
   },
 }
 
@@ -47,6 +71,7 @@ beforeEach(() => {
   storage.clear()
   items.clear()
   syncChanges.clear()
+  history.clear()
   service = new CollectionService(collectionStorage)
 })
 
@@ -116,6 +141,30 @@ describe('CollectionService', () => {
       setNames: [],
       finishes: ['Holo'],
     })
+  })
+
+  it('finds the same catalog card across translated names and set titles', async () => {
+    await service.upsert({
+      ...item,
+      cardId: 'set-001',
+      language: 'en',
+      name: 'Pikachu',
+      setName: 'Base Set',
+      cardNumber: '1',
+    })
+    await service.upsert({
+      ...item,
+      cardId: 'set-001',
+      language: 'pt',
+      name: 'Pikachu',
+      setName: 'Conjunto Base',
+      cardNumber: '1',
+    })
+
+    const groups = await service.findPotentialDuplicates()
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].map((entry) => entry.language)).toEqual(['en', 'pt'])
   })
 
   it('filters duplicates by printing attributes and applies batch changes without losing card details', async () => {
@@ -200,6 +249,77 @@ describe('CollectionService', () => {
     const saved = await service.upsert(item)
 
     expect(syncChanges.get(saved.key)).toMatchObject({ deleted: false, item: saved })
+  })
+
+  it('records add, update, removal, origin and successful sync state locally', async () => {
+    const saved = await service.upsert(item)
+    await service.upsert({ ...item, quantity: 3 })
+    await service.markHistorySynced(saved.key)
+    await service.remove(saved.key)
+
+    const entries = await service.listHistory(saved.key)
+    expect(entries.map((entry) => entry.action)).toEqual(['removed', 'updated', 'added'])
+    expect(entries[0].syncState).toBe('local')
+    expect(entries[1].syncState).toBe('synced')
+    expect(entries[2].syncState).toBe('synced')
+    expect(entries[0].snapshot.quantity).toBe(3)
+
+    await service.applyRemoteItem({ ...saved, key: 'tcgdex:en:remote-card', cardId: 'remote-card' })
+    expect((await service.listHistory('tcgdex:en:remote-card'))[0]).toMatchObject({
+      action: 'added',
+      origin: 'other-device',
+      syncState: 'received',
+    })
+  })
+
+  it('suggests cross-language duplicate candidates without merging printing details', async () => {
+    await service.upsert({
+      ...item,
+      name: 'Pikachu',
+      cardId: 'pika-en',
+      language: 'en',
+      setName: 'Base Set',
+      cardNumber: '025',
+      finish: 'Holo',
+    })
+    await service.upsert({
+      ...item,
+      name: 'Pikachu',
+      cardId: 'pika-pt',
+      language: 'pt',
+      setName: 'Base Set',
+      cardNumber: '025',
+      finish: 'Normal',
+    })
+    await service.upsert({ ...item, cardId: 'unknown-printing', setName: undefined })
+
+    const groups = await service.findPotentialDuplicates()
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].map((entry) => [entry.language, entry.finish])).toEqual([
+      ['en', 'Holo'],
+      ['pt', 'Normal'],
+    ])
+  })
+
+  it('creates a safe inventory report without estimated or purchase prices', async () => {
+    await service.upsert({
+      ...item,
+      name: '<img src=x onerror=alert(1)>',
+      setName: 'Set & Promo',
+      imageSmall: 'javascript:alert(1)',
+      purchasePrice: 999,
+      notes: 'Private note',
+    })
+
+    const report = await service.createInsuranceReport()
+
+    expect(report).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    expect(report).toContain('Set &amp; Promo')
+    expect(report).not.toContain('javascript:')
+    expect(report).not.toContain('999')
+    expect(report).not.toContain('Private note')
+    expect(report).toContain('não representa avaliação nem preço de mercado')
   })
 
   it('adds scanned copies without overwriting existing collection details', async () => {

@@ -80,6 +80,7 @@ vi.mock('../collectionService', () => ({
     clearSyncChange: async (key: string, expectedUpdatedAt: string) => {
       if (collectionState.changes.get(key)?.updatedAt === expectedUpdatedAt) collectionState.changes.delete(key)
     },
+    markHistorySynced: async () => undefined,
   },
 }))
 

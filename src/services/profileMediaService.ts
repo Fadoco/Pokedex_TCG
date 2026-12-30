@@ -10,7 +10,7 @@ interface StoredProfileMedia {
 export type ProfileMediaBackupEntry = StoredProfileMedia
 
 const DATABASE_NAME = 'pokedex-tcg'
-const DATABASE_VERSION = 8
+const DATABASE_VERSION = 12
 const STORE_NAME = 'profile-media'
 const CARD_IMAGE_STORE_NAME = 'image-overrides'
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -30,6 +30,11 @@ class ProfileMediaService {
           }
           if (!database.objectStoreNames.contains(CARD_IMAGE_STORE_NAME)) {
             database.createObjectStore(CARD_IMAGE_STORE_NAME, { keyPath: 'key' })
+          }
+          if (!database.objectStoreNames.contains('collection-history')) {
+            const store = database.createObjectStore('collection-history', { keyPath: 'id' })
+            store.createIndex('itemKey', 'itemKey')
+            store.createIndex('changedAt', 'changedAt')
           }
         }
         request.onsuccess = () => {

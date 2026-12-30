@@ -60,6 +60,7 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
   const [lastPersonalSync, setLastPersonalSync] = useState('')
   const [pendingCollectionChanges, setPendingCollectionChanges] = useState<number | null>(null)
   const [pendingChangesError, setPendingChangesError] = useState<string | null>(null)
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [busy, setBusy] = useState(false)
   const [showSyncConsent, setShowSyncConsent] = useState(false)
   const [showPersonalSyncConsent, setShowPersonalSyncConsent] = useState(false)
@@ -131,6 +132,17 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     handleAuthError,
     handleAuthUserChange,
   ])
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   useEffect(() => {
     const handleStatus = (event: Event) => {
@@ -374,6 +386,14 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                       </span>
                       {pendingChangesError && <span className="form-error">{pendingChangesError}</span>}
                     </div>
+                    <details className="sync-health-details">
+                      <summary>Diagnóstico da sincronização</summary>
+                      <span>Conexão neste aparelho: {isOnline ? 'online' : 'offline'}</span>
+                      <span>Estado do Firebase: {syncStatus}</span>
+                      <span>Conta: {shortUid(user.uid)}</span>
+                      <span>{syncMessage || 'Nenhuma tentativa de sincronização registrada nesta sessão.'}</span>
+                      <span>Os erros mantêm as alterações locais na fila para nova tentativa.</span>
+                    </details>
                     <IonButton
                       expand="block"
                       size="small"

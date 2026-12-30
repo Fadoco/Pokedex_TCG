@@ -1050,6 +1050,17 @@
   gap: 8px;
 }
 
+.scanner-result-entry {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.scanner-result-entry > ion-button {
+  justify-self: start;
+  max-width: 100%;
+}
+
 .scanner-result-card {
   display: flex;
   width: 100%;
@@ -1333,6 +1344,20 @@
 .scanner-batch-heading span {
   color: var(--carddex-muted);
   font-size: 0.75rem;
+}
+
+.scanner-batch-heading > .card-artwork,
+.scanner-batch-heading > .scanner-result-placeholder {
+  width: 40px;
+  height: 56px;
+  flex: 0 0 auto;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.collection-history-list {
+  display: grid;
+  gap: 8px;
 }
 
 .scanner-result-card[aria-pressed="true"] {
@@ -1881,6 +1906,28 @@
   padding: 5px 9px;
   background: var(--carddex-surface);
   font-size: 0.6875rem;
+}
+
+.collection-preset-toolbar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.collection-preset-toolbar ion-select,
+.collection-preset-toolbar ion-input {
+  min-height: 44px;
+  border: 1px solid var(--carddex-border);
+  border-radius: 11px;
+  padding: 5px 9px;
+  background: var(--carddex-surface);
+  font-size: 0.75rem;
+}
+
+.collection-preset-toolbar ion-select {
+  grid-column: 1 / -1;
 }
 
 .collection-view-switcher {
@@ -2717,6 +2764,10 @@
 
 @media (max-width: 360px) {
   .collection-filter-row {
+    grid-template-columns: 1fr;
+  }
+
+  .collection-preset-toolbar {
     grid-template-columns: 1fr;
   }
 
