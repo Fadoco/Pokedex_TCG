@@ -4,8 +4,12 @@ import type { FavoriteCard } from '../interfaces/favorite'
 import type { ComparisonCard } from '../interfaces/comparison'
 import type { CatalogLanguage } from '../interfaces/catalogLanguage'
 import type { CollectionSyncChange } from '../interfaces/collection'
+import type { LocalDeck } from '../interfaces/deck'
 import { isCatalogLanguage } from '../interfaces/catalogLanguage'
+import type { CollectionExpansionPlan } from './collectionPlanService'
 import { collectionService } from './collectionService'
+import { collectionPlanService } from './collectionPlanService'
+import { deckService } from './deckService'
 import { collectorProfileService } from './collectorProfileService'
 import { favoritesService } from './favoritesService'
 import { wishlistService } from './wishlistService'
@@ -16,7 +20,7 @@ import { cardImageService, type CardImageBackupEntry } from './cardImageService'
 import { useAppStore } from '../store/appStore'
 
 const BACKUP_FORMAT = 'carddex-full-backup'
-const BACKUP_VERSION = 4
+const BACKUP_VERSION = 5
 const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024
 const MAX_EXPANDED_BYTES = 250 * 1024 * 1024
 
@@ -53,6 +57,8 @@ interface FullBackupManifest {
   wishlist: FavoriteCard[]
   tradeQuantities: TradeQuantities
   comparison: ComparisonCard[]
+  decks: LocalDeck[]
+  expansionPlans: CollectionExpansionPlan[]
   preferences: AppPreferences
   profileMedia: Array<BackupMediaReference & { key: ProfileMediaKey }>
   cardImages: BackupCardImageReference[]
@@ -87,6 +93,16 @@ export interface FullBackupDependencies {
     list(): ComparisonCard[]
     replace(cards: ComparisonCard[]): void
   }
+  decks: {
+    list(): LocalDeck[]
+    validateBackup(value: unknown): LocalDeck[]
+    replace(decks: LocalDeck[]): void
+  }
+  expansionPlans: {
+    list(): CollectionExpansionPlan[]
+    validateBackup(value: unknown): CollectionExpansionPlan[]
+    replace(plans: CollectionExpansionPlan[]): void
+  }
   preferences: {
     read(): AppPreferences
     write(preferences: AppPreferences): void
@@ -99,6 +115,14 @@ export interface FullBackupDependencies {
     exportAll(): Promise<CardImageBackupEntry[]>
     importAll(entries: CardImageBackupEntry[]): Promise<void>
   }
+}
+
+export interface FullBackupRestoreOptions {
+  collection?: boolean
+  profile?: boolean
+  personalData?: boolean
+  preferences?: boolean
+  images?: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -201,7 +225,7 @@ function extractArchive(bytes: Uint8Array): Promise<Record<string, Uint8Array>> 
         filter: (file) => {
           const knownPath = file.name === 'manifest.json'
             || /^media\/(?:profile|cards)\/\d+\.(?:jpg|png|webp)$/.test(file.name)
-          if (!knownPath) return false
+          if (!knownPath) throw new Error('O backup contém um arquivo não reconhecido')
           if (file.originalSize > MAX_EXPANDED_BYTES
             || expandedBytes + file.originalSize > MAX_EXPANDED_BYTES) {
             throw new Error('O backup descompactado excede o limite seguro de 250 MB')
@@ -227,7 +251,7 @@ function validateManifest(value: unknown): FullBackupManifest {
   const cardImageValues = isRecord(value) && Array.isArray(value.cardImages) ? value.cardImages : []
   if (!isRecord(value)
     || value.format !== BACKUP_FORMAT
-    || (value.version !== 2 && value.version !== 3 && value.version !== BACKUP_VERSION)
+    || (value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== BACKUP_VERSION)
     || typeof value.exportedAt !== 'string'
     || !Number.isFinite(Date.parse(value.exportedAt))
     || !isRecord(value.collection)
@@ -247,12 +271,14 @@ function validateManifest(value: unknown): FullBackupManifest {
     || typeof value.preferences.onboardingComplete !== 'boolean'
     || !Array.isArray(value.profileMedia)
     || !Array.isArray(value.cardImages)
-    || ((value.version === 3 || value.version === BACKUP_VERSION)
+    || ((value.version === 3 || value.version === 4 || value.version === BACKUP_VERSION)
       && !Array.isArray(value.pendingCollectionSyncChanges))
-    || (value.version === BACKUP_VERSION
+    || ((value.version === 4 || value.version === BACKUP_VERSION)
       && (!Array.isArray(value.wishlist)
         || !value.wishlist.every(isFavorite)
-        || !isTradeQuantities(value.tradeQuantities)))) {
+        || !isTradeQuantities(value.tradeQuantities)))
+    || (value.version === BACKUP_VERSION
+      && (!Array.isArray(value.decks) || !Array.isArray(value.expansionPlans)))) {
     throw new Error('O arquivo não é um backup completo CardDex compatível')
   }
   const profileMedia = profileMediaValues.filter(isProfileMediaReference)
@@ -278,9 +304,17 @@ function validateManifest(value: unknown): FullBackupManifest {
     },
     profile: value.profile,
     favorites: value.favorites,
-    wishlist: value.version === BACKUP_VERSION ? value.wishlist as FavoriteCard[] : [],
-    tradeQuantities: value.version === BACKUP_VERSION ? value.tradeQuantities as TradeQuantities : {},
+    wishlist: value.version === 4 || value.version === BACKUP_VERSION
+      ? value.wishlist as FavoriteCard[]
+      : [],
+    tradeQuantities: value.version === 4 || value.version === BACKUP_VERSION
+      ? value.tradeQuantities as TradeQuantities
+      : {},
     comparison: value.comparison,
+    decks: value.version === BACKUP_VERSION ? value.decks as LocalDeck[] : [],
+    expansionPlans: value.version === BACKUP_VERSION
+      ? value.expansionPlans as CollectionExpansionPlan[]
+      : [],
     preferences: {
       theme: value.preferences.theme,
       catalogLanguage: value.preferences.catalogLanguage,
@@ -303,6 +337,8 @@ export class FullBackupService {
       wishlist: wishlistService,
       trades: tradeListService,
       comparison: comparisonService,
+      decks: deckService,
+      expansionPlans: collectionPlanService,
       preferences: {
         read: () => {
           const { theme, catalogLanguage, onboardingComplete } = useAppStore.getState()
@@ -321,11 +357,20 @@ export class FullBackupService {
   }
 
   async export(): Promise<Blob> {
-    const [collection, profileMedia, cardImages, pendingCollectionSyncChanges] = await Promise.all([
+    const [
+      collection,
+      profileMedia,
+      cardImages,
+      pendingCollectionSyncChanges,
+      decks,
+      expansionPlans,
+    ] = await Promise.all([
       this.dependencies.collection.createBackup(),
       this.dependencies.profileMedia.exportAll(),
       this.dependencies.cardImages.exportAll(),
       this.dependencies.collection.listSyncChanges(),
+      Promise.resolve(this.dependencies.decks.list()),
+      Promise.resolve(this.dependencies.expansionPlans.list()),
     ])
     const profileReferences: Array<BackupMediaReference & { key: ProfileMediaKey }> = []
     const cardImageReferences: BackupCardImageReference[] = []
@@ -370,6 +415,8 @@ export class FullBackupService {
       wishlist: this.dependencies.wishlist.list(),
       tradeQuantities: this.dependencies.trades.list(),
       comparison: this.dependencies.comparison.list(),
+      decks,
+      expansionPlans,
       preferences: this.dependencies.preferences.read(),
       profileMedia: profileReferences,
       cardImages: cardImageReferences,
@@ -381,7 +428,10 @@ export class FullBackupService {
     return archive
   }
 
-  async restore(file: File): Promise<{ itemCount: number; fullBackup: boolean }> {
+  async restore(
+    file: File,
+    options: FullBackupRestoreOptions = {},
+  ): Promise<{ itemCount: number; fullBackup: boolean }> {
     if (file.size === 0 || file.size > MAX_ARCHIVE_BYTES) {
       throw new Error('O backup deve ter entre 1 byte e 200 MB')
     }
@@ -394,7 +444,10 @@ export class FullBackupService {
       } catch {
         throw new Error('O arquivo não é um backup JSON v1 nem um backup completo CardDex')
       }
-      return { itemCount: await this.dependencies.collection.restoreBackup(legacy), fullBackup: false }
+      return {
+        itemCount: await this.dependencies.collection.restoreBackup(legacy),
+        fullBackup: false,
+      }
     }
 
     const files = await extractArchive(bytes)
@@ -409,32 +462,56 @@ export class FullBackupService {
     const manifest = validateManifest(parsedManifest)
     const profileImages = manifest.profileMedia.map((entry) => this.readProfileMediaEntry(entry, files))
     const cardImages = manifest.cardImages.map((entry) => this.readCardImageEntry(entry, files))
+    const referencedPaths = new Set([
+      'manifest.json',
+      ...manifest.profileMedia.map((entry) => entry.path),
+      ...manifest.cardImages.map((entry) => entry.path),
+    ])
+    if (Object.keys(files).some((path) => !referencedPaths.has(path))) {
+      throw new Error('O backup contém arquivos de imagem sem referência no manifesto')
+    }
     const pendingCollectionSyncChanges = this.dependencies.collection.validateSyncChanges(
       manifest.pendingCollectionSyncChanges,
     )
+    const decks = this.dependencies.decks.validateBackup(manifest.decks)
+    const expansionPlans = this.dependencies.expansionPlans.validateBackup(manifest.expansionPlans)
 
-    const itemCount = await this.dependencies.collection.restoreBackup(manifest.collection)
-    await this.dependencies.collection.restoreSyncChanges(pendingCollectionSyncChanges)
-    this.dependencies.profile.save(manifest.profile)
-    const mergedFavorites = new Map(
-      this.dependencies.favorites.list().map((favorite) => [favorite.key, favorite]),
-    )
-    manifest.favorites.forEach((favorite) => mergedFavorites.set(favorite.key, favorite))
-    this.dependencies.favorites.replace([...mergedFavorites.values()])
-    const mergedWishlist = new Map(
-      this.dependencies.wishlist.list().map((entry) => [entry.key, entry]),
-    )
-    manifest.wishlist.forEach((entry) => mergedWishlist.set(entry.key, entry))
-    this.dependencies.wishlist.replace([...mergedWishlist.values()])
-    const mergedTradeQuantities = { ...this.dependencies.trades.list() }
-    for (const [key, quantity] of Object.entries(manifest.tradeQuantities)) {
-      mergedTradeQuantities[key] = Math.max(mergedTradeQuantities[key] ?? 0, quantity)
+    const shouldRestore = (section: keyof FullBackupRestoreOptions) => options[section] !== false
+    let itemCount = 0
+    if (shouldRestore('collection')) {
+      itemCount = await this.dependencies.collection.restoreBackup(manifest.collection)
+      await this.dependencies.collection.restoreSyncChanges(pendingCollectionSyncChanges)
     }
-    this.dependencies.trades.replace(mergedTradeQuantities)
-    this.dependencies.comparison.replace(manifest.comparison)
-    this.dependencies.preferences.write(manifest.preferences)
-    await this.dependencies.profileMedia.importAll(profileImages)
-    await this.dependencies.cardImages.importAll(cardImages)
+    if (shouldRestore('profile')) this.dependencies.profile.save(manifest.profile)
+    if (shouldRestore('personalData')) {
+      const mergedFavorites = new Map(
+        this.dependencies.favorites.list().map((favorite) => [favorite.key, favorite]),
+      )
+      manifest.favorites.forEach((favorite) => mergedFavorites.set(favorite.key, favorite))
+      this.dependencies.favorites.replace([...mergedFavorites.values()])
+      const mergedWishlist = new Map(
+        this.dependencies.wishlist.list().map((entry) => [entry.key, entry]),
+      )
+      manifest.wishlist.forEach((entry) => mergedWishlist.set(entry.key, entry))
+      this.dependencies.wishlist.replace([...mergedWishlist.values()])
+      const mergedTradeQuantities = { ...this.dependencies.trades.list() }
+      for (const [key, quantity] of Object.entries(manifest.tradeQuantities)) {
+        mergedTradeQuantities[key] = Math.max(mergedTradeQuantities[key] ?? 0, quantity)
+      }
+      this.dependencies.trades.replace(mergedTradeQuantities)
+      this.dependencies.comparison.replace(manifest.comparison)
+      const mergedDecks = new Map(this.dependencies.decks.list().map((deck) => [deck.id, deck]))
+      decks.forEach((deck) => mergedDecks.set(deck.id, deck))
+      this.dependencies.decks.replace([...mergedDecks.values()])
+      const mergedPlans = new Map(this.dependencies.expansionPlans.list().map((plan) => [plan.key, plan]))
+      expansionPlans.forEach((plan) => mergedPlans.set(plan.key, plan))
+      this.dependencies.expansionPlans.replace([...mergedPlans.values()])
+    }
+    if (shouldRestore('preferences')) this.dependencies.preferences.write(manifest.preferences)
+    if (shouldRestore('images')) {
+      await this.dependencies.profileMedia.importAll(profileImages)
+      await this.dependencies.cardImages.importAll(cardImages)
+    }
     return { itemCount, fullBackup: true }
   }
 

@@ -14,17 +14,197 @@ import {
 import { Virtuoso } from 'react-virtuoso'
 import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
-import type { CatalogCardGroup } from '../interfaces/card'
+import type { CatalogCard } from '../interfaces/card'
 import { cardCatalogService } from '../services/api/cardCatalogService'
-import { catalogLanguages } from '../interfaces/catalogLanguage'
-import { groupLocalizedPrintings } from '../services/cardGrouping'
+import { catalogLanguages, catalogLanguagesInPreferenceOrder, type CatalogLanguage } from '../interfaces/catalogLanguage'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
+import { useAppStore } from '../store/appStore'
 
 const pageSize = 24
 
+interface CatalogLanguageSectionProps {
+  language: CatalogLanguage
+  query: string
+  columns: number
+  expanded: boolean
+  scrollElement: HTMLElement
+  onToggle: () => void
+}
+
+function CatalogLanguageSection({
+  language,
+  query,
+  columns,
+  expanded,
+  scrollElement,
+  onToggle,
+}: CatalogLanguageSectionProps) {
+  const navigate = useNavigate()
+  const searchQuery = useInfiniteQuery({
+    queryKey: ['cards', 'catalog', language, query],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => cardCatalogService.search(query, pageParam, pageSize, language),
+    getNextPageParam: (lastPage) => {
+      if (lastPage.totalCount === undefined || lastPage.page * lastPage.pageSize >= lastPage.totalCount) return undefined
+      return lastPage.page + 1
+    },
+    enabled: expanded,
+  })
+  const cards = useMemo(() => searchQuery.data?.pages.flatMap((page) => page.cards) ?? [], [searchQuery.data])
+  const rows = useMemo(() => {
+    const result: Array<{ key: string; cards: CatalogCard[] }> = []
+    for (let index = 0; index < cards.length; index += columns) {
+      const rowCards = cards.slice(index, index + columns)
+      result.push({
+        key: `${language}:${rowCards[0].source}:${rowCards[0].id}:${rowCards[rowCards.length - 1].id}`,
+        cards: rowCards,
+      })
+    }
+    return result
+  }, [cards, columns, language])
+  const totalCount = searchQuery.data?.pages[0]?.totalCount
+  const languageName = catalogLanguages.find((entry) => entry.code === language)?.name ?? language.toUpperCase()
+
+  return (
+    <section className="catalog-language-section">
+      <button
+        className={`catalog-language-toggle${expanded ? ' is-expanded' : ''}`}
+        type="button"
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        <span className="catalog-language-name">{languageName}</span>
+        <span className="catalog-language-count">
+          {totalCount === undefined ? 'Abrir seção' : `${totalCount.toLocaleString('pt-BR')} resultados`}
+        </span>
+      </button>
+      {expanded && (
+        <div className="catalog-language-content">
+          {searchQuery.isLoading ? (
+            <div className="card-grid skeleton-card-grid" aria-label={`Carregando cartas em ${languageName}`} aria-busy="true">
+              {Array.from({ length: 8 }, (_, index) => (
+                <div className="skeleton-card" key={index}>
+                  <div className="skeleton-card-art" />
+                  <div className="skeleton-card-line" />
+                  <div className="skeleton-card-line short" />
+                </div>
+              ))}
+            </div>
+          ) : searchQuery.isError ? (
+            <div className="empty-state error-state">
+              <h2>Não foi possível consultar {languageName}</h2>
+              <p>{searchQuery.error instanceof Error ? searchQuery.error.message : 'Erro desconhecido'}</p>
+            </div>
+          ) : cards.length === 0 ? (
+            <div className="empty-state">
+              <h2>Nenhuma carta encontrada</h2>
+              <p>Não há resultados neste idioma. Se estiver offline, baixe o catálogo para consultá-lo.</p>
+            </div>
+          ) : (
+            <>
+              <div className="catalog-summary">
+                <span>
+                  {(totalCount ?? cards.length).toLocaleString('pt-BR')} {(totalCount ?? cards.length) === 1 ? 'carta encontrada' : 'cartas encontradas'}
+                </span>
+                <span>Fonte: {searchQuery.data?.pages[0]?.source === 'tcgdex' ? 'TCGdex' : 'Pokemon TCG API'}</span>
+              </div>
+              <Virtuoso
+                data={rows}
+                customScrollParent={scrollElement}
+                computeItemKey={(_, row) => row.key}
+                increaseViewportBy={300}
+                endReached={() => {
+                  if (searchQuery.hasNextPage && !searchQuery.isFetchingNextPage) {
+                    void searchQuery.fetchNextPage()
+                  }
+                }}
+                itemContent={(_, row) => (
+                  <div className="card-grid catalog-virtual-row">
+                    {row.cards.map((card) => (
+                      <article
+                        className="catalog-card"
+                        key={`${card.source}:${card.language}:${card.id}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)
+                          }
+                        }}
+                      >
+                        <CardArtwork
+                          source={card.source}
+                          cardId={card.id}
+                          language={card.language}
+                          fallbackUrl={card.imageSmall}
+                          alt={card.name}
+                          placeholderClassName="card-image-placeholder"
+                        />
+                        <div className="catalog-card-copy">
+                          <strong>{card.name}</strong>
+                          <span>{card.localNumber}{card.rarity ? ` · ${card.rarity}` : ''}</span>
+                          {card.types.length > 0 && (
+                            <div className="type-row">
+                              {card.types.map((type) => <span className="type-chip" key={type}>{type}</span>)}
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              />
+              {searchQuery.isFetchingNextPage && (
+                <div className="loading-state" role="status">
+                  <IonSpinner name="crescent" /><span>Carregando mais cartas...</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+interface CatalogLanguageSectionsProps {
+  query: string
+  preferredLanguage: CatalogLanguage
+  columns: number
+  scrollElement: HTMLElement
+}
+
+function CatalogLanguageSections({
+  query,
+  preferredLanguage,
+  columns,
+  scrollElement,
+}: CatalogLanguageSectionsProps) {
+  const [expandedLanguage, setExpandedLanguage] = useState<CatalogLanguage | null>(preferredLanguage)
+
+  return (
+    <div className="catalog-language-sections">
+      {catalogLanguagesInPreferenceOrder(preferredLanguage).map(({ code }) => (
+        <CatalogLanguageSection
+          key={code}
+          language={code}
+          query={query}
+          columns={columns}
+          expanded={expandedLanguage === code}
+          scrollElement={scrollElement}
+          onToggle={() => setExpandedLanguage((current) => current === code ? null : code)}
+        />
+      ))}
+    </div>
+  )
+}
+
 export function CatalogPage() {
   const [query, setQuery] = useState('')
+  const catalogLanguage = useAppStore((state) => state.catalogLanguage)
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
   const columns = useResponsiveGridColumns('catalog')
   const [syncProgress, setSyncProgress] = useState<{
@@ -33,8 +213,8 @@ export function CatalogPage() {
     processed: number
     total: number
   } | null>(null)
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
+
   const countQuery = useQuery({
     queryKey: ['cards', 'local-count', 'all'],
     queryFn: () => cardCatalogService.countLocalCards('all'),
@@ -48,16 +228,6 @@ export function CatalogPage() {
     retry: false,
   })
 
-  const searchQuery = useInfiniteQuery({
-    queryKey: ['cards', 'catalog', 'all', query],
-    initialPageParam: 1,
-    queryFn: ({ pageParam }) => cardCatalogService.search(query, pageParam, pageSize, 'all'),
-    getNextPageParam: (lastPage) => {
-      if (lastPage.totalCount === undefined || lastPage.page * lastPage.pageSize >= lastPage.totalCount) return undefined
-      return lastPage.page + 1
-    },
-  })
-
   const syncMutation = useMutation({
     mutationFn: () => cardCatalogService.syncAllCatalogs((language, index, processed, total) => {
       setSyncProgress({ language, index, processed, total })
@@ -65,7 +235,7 @@ export function CatalogPage() {
     onSuccess: async () => {
       setSyncProgress(null)
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['cards', 'catalog', 'all'] }),
+        queryClient.invalidateQueries({ queryKey: ['cards', 'catalog'] }),
         queryClient.invalidateQueries({ queryKey: ['cards', 'local-count', 'all'] }),
         queryClient.invalidateQueries({ queryKey: ['cards', 'catalog-updates'] }),
       ])
@@ -79,20 +249,6 @@ export function CatalogPage() {
     },
   })
 
-  const cards = useMemo(() => searchQuery.data?.pages.flatMap((page) => page.cards) ?? [], [searchQuery.data])
-  const groups = useMemo(() => groupLocalizedPrintings(cards), [cards])
-  const rows = useMemo(() => {
-    const result: Array<{ key: string; groups: CatalogCardGroup[] }> = []
-    for (let index = 0; index < groups.length; index += columns) {
-      const rowGroups = groups.slice(index, index + columns)
-      result.push({
-        key: `${rowGroups[0].key}:${rowGroups[rowGroups.length - 1].key}`,
-        groups: rowGroups,
-      })
-    }
-    return result
-  }, [columns, groups])
-  const totalCount = searchQuery.data?.pages[0]?.totalCount
   const languageProgress = syncProgress
     ? catalogLanguages.find((language) => language.code === syncProgress.language)?.name ?? syncProgress.language
     : ''
@@ -120,7 +276,7 @@ export function CatalogPage() {
             <span>
               {countQuery.data
                 ? `${countQuery.data.toLocaleString('pt-BR')} impressões disponíveis neste dispositivo`
-                : 'Pesquise online ou baixe os idiomas para reuni-los em uma busca'}
+                : 'Pesquise online ou baixe os idiomas para consultá-los offline'}
             </span>
           </div>
           {showSyncButton && (
@@ -154,101 +310,23 @@ export function CatalogPage() {
           {syncMutation.isError && <p className="form-error">{syncMutation.error.message}</p>}
         </section>
         <p className="source-note">
-          A busca reúne idiomas já baixados. A verificação consulta apenas metadados; a lista completa de um idioma é baixada somente quando você sincroniza.
+          Abra uma seção para pesquisar aquele idioma. A busca usa o catálogo local e consulta a TCGdex quando não encontra resultados baixados.
         </p>
 
-        {searchQuery.isLoading ? (
-          <div className="card-grid skeleton-card-grid" aria-label="Carregando cartas" aria-busy="true">
-            {Array.from({ length: 8 }, (_, index) => (
-              <div className="skeleton-card" key={index}>
-                <div className="skeleton-card-art" />
-                <div className="skeleton-card-line" />
-                <div className="skeleton-card-line short" />
-              </div>
-            ))}
-          </div>
-        ) : searchQuery.isError ? (
-          <div className="empty-state error-state">
-            <h2>Nao foi possivel consultar a fonte</h2>
-            <p>{searchQuery.error instanceof Error ? searchQuery.error.message : 'Erro desconhecido'}</p>
-          </div>
-        ) : !scrollElement ? (
+        {!scrollElement ? (
           <div className="loading-state" role="status">
             {scrollError
               ? <span className="form-error">{scrollError}</span>
               : <><IonSpinner name="crescent" /><span>Preparando catálogo...</span></>}
           </div>
         ) : (
-          <>
-            <div className="catalog-summary">
-              <span>{totalCount?.toLocaleString('pt-BR') ?? cards.length} impressões{totalCount ? ' encontradas' : ''}</span>
-              <span>Fonte: {searchQuery.data?.pages[0]?.source === 'tcgdex' ? 'TCGdex' : 'Pokemon TCG API'}</span>
-            </div>
-            {groups.length === 0 ? (
-              <div className="empty-state">
-                <h2>Nenhuma carta encontrada</h2>
-                <p>Baixe os idiomas disponíveis para pesquisar e reunir impressões locais nesta busca.</p>
-              </div>
-            ) : (
-              <Virtuoso
-                data={rows}
-                customScrollParent={scrollElement}
-                computeItemKey={(_, row) => row.key}
-                increaseViewportBy={300}
-                endReached={() => {
-                  if (searchQuery.hasNextPage && !searchQuery.isFetchingNextPage) {
-                    void searchQuery.fetchNextPage()
-                  }
-                }}
-                itemContent={(_, row) => (
-                  <div className="card-grid catalog-virtual-row">
-                    {row.groups.map((group) => {
-                      const card = group.primary
-                      return (
-                        <article
-                          className="catalog-card"
-                          key={group.key}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault()
-                              navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)
-                            }
-                          }}
-                        >
-                          <CardArtwork
-                            source={card.source}
-                            cardId={card.id}
-                            language={card.language}
-                            fallbackUrl={card.imageSmall}
-                            alt={card.name}
-                            placeholderClassName="card-image-placeholder"
-                          />
-                          <div className="catalog-card-copy">
-                            <strong>{card.name}</strong>
-                            <span>{card.localNumber}{card.rarity ? ` · ${card.rarity}` : ''}</span>
-                            {group.printings.length > 1 && <span>{group.printings.length} idiomas disponíveis</span>}
-                            {card.types.length > 0 && (
-                              <div className="type-row">
-                                {card.types.map((type) => <span className="type-chip" key={type}>{type}</span>)}
-                              </div>
-                            )}
-                          </div>
-                        </article>
-                      )
-                    })}
-                  </div>
-                )}
-              />
-            )}
-            {searchQuery.isFetchingNextPage && (
-              <div className="loading-state" role="status">
-                <IonSpinner name="crescent" /><span>Carregando mais cartas...</span>
-              </div>
-            )}
-          </>
+          <CatalogLanguageSections
+            key={catalogLanguage}
+            query={query}
+            preferredLanguage={catalogLanguage}
+            columns={columns}
+            scrollElement={scrollElement}
+          />
         )}
       </IonContent>
     </IonPage>

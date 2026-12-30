@@ -11,6 +11,24 @@ export interface CollectionSetProgress {
   percentage: number
 }
 
+export interface CollectionExpansionPace {
+  daysRemaining: number
+  cardsPerWeek: number | null
+}
+
+export interface CollectionExpansionGoalReminder {
+  progress: CollectionSetProgress
+  targetDate: string
+  daysRemaining: number
+}
+
+export interface CollectionExpansionGoalDeadline {
+  source: CollectionSetProgress['source']
+  language: string
+  setName: string
+  targetDate: string
+}
+
 interface ProgressAccumulator {
   source: CatalogSetSummary['source']
   language: string
@@ -65,4 +83,54 @@ export function buildCollectionSetProgress(
       || left.setName.localeCompare(right.setName)
       || left.language.localeCompare(right.language)
     ))
+}
+
+export function calculateExpansionPace(
+  missingCards: number,
+  targetDate: string,
+  today = new Date(),
+): CollectionExpansionPace {
+  if (!Number.isInteger(missingCards) || missingCards < 0) {
+    throw new Error('A quantidade de cartas faltantes é inválida')
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new Error('A data da meta de expansão é inválida')
+  }
+  const targetParts = targetDate.split('-').map(Number)
+  if (targetParts.length !== 3 || !targetParts.every(Number.isInteger)) {
+    throw new Error('A data da meta de expansão é inválida')
+  }
+  const [year, month, day] = targetParts
+  const target = new Date(Date.UTC(year, month - 1, day))
+  if (target.getUTCFullYear() !== year || target.getUTCMonth() !== month - 1 || target.getUTCDate() !== day) {
+    throw new Error('A data da meta de expansão é inválida')
+  }
+  const start = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+  const daysRemaining = Math.max(0, Math.ceil((target.getTime() - start) / 86_400_000))
+  return {
+    daysRemaining,
+    cardsPerWeek: daysRemaining > 0 ? Math.ceil((missingCards * 7) / daysRemaining) : null,
+  }
+}
+
+export function getUpcomingExpansionGoalReminders(
+  progress: CollectionSetProgress[],
+  plans: CollectionExpansionGoalDeadline[],
+  today = new Date(),
+): CollectionExpansionGoalReminder[] {
+  const progressByKey = new Map(progress.map((entry) => [
+    `${entry.source}:${entry.language}:${entry.setName}`,
+    entry,
+  ]))
+  return plans.flatMap((plan) => {
+    const entry = progressByKey.get(`${plan.source}:${plan.language}:${plan.setName}`)
+    if (!entry || entry.missingCards === 0) return []
+    const { daysRemaining } = calculateExpansionPace(entry.missingCards, plan.targetDate, today)
+    return daysRemaining <= 7
+      ? [{ progress: entry, targetDate: plan.targetDate, daysRemaining }]
+      : []
+  }).sort((left, right) => (
+    left.daysRemaining - right.daysRemaining
+    || left.progress.setName.localeCompare(right.progress.setName)
+  ))
 }

@@ -35,6 +35,7 @@ const item: Omit<UserCollectionItem, 'key' | 'updatedAt'> = {
   language: 'en',
   name: 'Pikachu',
   cardNumber: '1',
+  types: ['Lightning'],
   quantity: 2,
   condition: 'Near Mint',
   finish: 'Holo',
@@ -109,7 +110,69 @@ describe('CollectionService', () => {
       duplicateQuantity: 3,
       investedByCurrency: { BRL: 20, USD: 15 },
       languages: ['en', 'pt'],
+      rarities: [],
+      categories: [],
+      types: ['Lightning'],
+      setNames: [],
+      finishes: ['Holo'],
     })
+  })
+
+  it('filters duplicates by printing attributes and applies batch changes without losing card details', async () => {
+    const owned = await service.upsert({
+      ...item,
+      quantity: 3,
+      setName: 'Base Set',
+      rarity: 'Rare',
+      types: ['Lightning'],
+      notes: 'Keep this note',
+      storageLocation: 'Binder 1',
+    })
+    await service.upsert({
+      ...item,
+      cardId: 'card-2',
+      quantity: 1,
+      setName: 'Jungle',
+      rarity: 'Common',
+      finish: 'Normal',
+    })
+
+    const matches = await service.search({
+      rarity: 'Rare',
+      type: 'Lightning',
+      setName: 'Base Set',
+      finish: 'Holo',
+      duplicatesOnly: true,
+      pageSize: 10,
+    })
+    expect(matches.items.map((entry) => entry.key)).toEqual([owned.key])
+
+    const updated = await service.updateMany([owned.key], {
+      condition: 'Lightly Played',
+      category: 'Trade binder',
+      storageLocation: undefined,
+    })
+    expect(updated[0]).toMatchObject({
+      quantity: 3,
+      finish: 'Holo',
+      rarity: 'Rare',
+      types: ['Lightning'],
+      notes: 'Keep this note',
+      condition: 'Lightly Played',
+      category: 'Trade binder',
+      storageLocation: undefined,
+    })
+    expect(syncChanges.get(owned.key)?.item).toEqual(updated[0])
+  })
+
+  it('filters and summarizes collection folders without changing card records', async () => {
+    const tradeCard = await service.upsert({ ...item, cardId: 'trade-card', category: 'Trocas' })
+    await service.upsert({ ...item, cardId: 'binder-card', category: 'Álbum principal' })
+
+    const results = await service.search({ category: 'Trocas', pageSize: 10 })
+
+    expect(results.items.map((entry) => entry.key)).toEqual([tradeCard.key])
+    expect((await service.getSummary()).categories).toEqual(['Álbum principal', 'Trocas'])
   })
 
   it('saves and updates a card by source, language, and original ID', async () => {
@@ -235,6 +298,43 @@ describe('CollectionService', () => {
     const rowCells = row.split(';')
 
     expect(rowCells[headerCells.indexOf('"Categoria"')]).toBe('"Trade"')
+  })
+
+  it('imports exported CSV without replacing existing cards and queues new cards for sync', async () => {
+    const csv = [
+      '"Nome";"ID";"Fonte";"Idioma";"Colecao";"Numero";"Raridade";"Quantidade";"Conservacao";"Acabamento";"Categoria";"Data de aquisicao";"Valor pago";"Moeda";"Local";"Observacoes"',
+      '"Pikachu";"basep-1";"tcgdex";"en";"Base";"1";"Rare";"2";"Near Mint";"Holo";"Trocas";"2026-06-01";"12,50";"BRL";"Pasta 1";"Linha 1; ""promo"";\ncom separador"',
+    ].join('\r\n')
+
+    const firstImport = await service.importCsv(`\uFEFF${csv}`)
+    expect(firstImport).toEqual({ added: 1, skippedExisting: 0 })
+    const saved = (await service.list())[0]
+    expect(saved).toMatchObject({
+      cardId: 'basep-1',
+      category: 'Trocas',
+      quantity: 2,
+      purchasePrice: 12.5,
+      purchaseCurrency: 'BRL',
+      storageLocation: 'Pasta 1',
+      notes: 'Linha 1; "promo";\ncom separador',
+    })
+    expect(syncChanges.get(saved.key)?.item).toEqual(saved)
+
+    await service.upsert({ ...item, cardId: 'existing', name: 'Minha carta' })
+    const duplicateCsv = csv.replace('"basep-1"', '"existing"').replace('"Pikachu"', '"Outro nome"')
+    expect(await service.importCsv(duplicateCsv)).toEqual({ added: 0, skippedExisting: 1 })
+    expect((await service.list()).find((entry) => entry.cardId === 'existing')?.name).toBe('Minha carta')
+  })
+
+  it('validates every CSV row before writing any imported card', async () => {
+    const csv = [
+      '"Nome";"ID";"Fonte";"Idioma";"Colecao";"Numero";"Raridade";"Quantidade";"Conservacao";"Acabamento"',
+      '"Pikachu";"basep-1";"tcgdex";"en";"Base";"1";"Rare";"1";"Near Mint";"Normal"',
+      '"Invalid";"bad";"unknown";"en";"Base";"2";"Rare";"1";"Near Mint";"Normal"',
+    ].join('\r\n')
+
+    await expect(service.importCsv(csv)).rejects.toThrow('linha 3')
+    expect(await service.list()).toEqual([])
   })
 
   it('restores version-1 backups by merging entries and deriving stable keys', async () => {

@@ -13,6 +13,7 @@ interface CardArtworkProps {
   alt: string
   imageClassName?: string
   placeholderClassName?: string
+  eager?: boolean
 }
 
 export function CardArtwork({
@@ -24,6 +25,7 @@ export function CardArtwork({
   alt,
   imageClassName,
   placeholderClassName,
+  eager = false,
 }: CardArtworkProps) {
   const overrideQuery = useQuery({
     queryKey: ['card-image', source, language, cardId],
@@ -70,7 +72,7 @@ export function CardArtwork({
           className={imageClassName}
           src={imageUrl}
           alt={`${alt}. Imagem ilustrativa em ${languageName}; idioma original indisponível.`}
-          loading="lazy"
+          loading={eager ? 'eager' : 'lazy'}
         />
         <span className="card-artwork-notice" role="note" title={illustrativeNotice}>
           Imagem ilustrativa — idioma original indisponível
@@ -79,5 +81,5 @@ export function CardArtwork({
     )
   }
 
-  return <img className={imageClassName} src={imageUrl} alt={alt} loading="lazy" />
+  return <img className={imageClassName} src={imageUrl} alt={alt} loading={eager ? 'eager' : 'lazy'} />
 }

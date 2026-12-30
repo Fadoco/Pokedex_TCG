@@ -167,6 +167,7 @@ export function CardDetailPage() {
   const [imageOpen, setImageOpen] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
   const [shareError, setShareError] = useState<string | null>(null)
+  const [comparisonLanguage, setComparisonLanguage] = useState('')
   const imageInput = useRef<HTMLInputElement>(null)
   const [collectionOpen, setCollectionOpen] = useState(false)
   const [quantity, setQuantity] = useState('1')
@@ -228,6 +229,7 @@ export function CardDetailPage() {
         setName: card.setName,
         cardNumber: card.localNumber,
         rarity: card.rarity,
+        types: card.types,
         category: card.category,
         quantity: Number(quantity),
         condition,
@@ -268,6 +270,20 @@ export function CardDetailPage() {
       return comparisonService.add(card)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['card-comparison'] }),
+  })
+  const comparePrintingMutation = useMutation({
+    mutationFn: async () => {
+      if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
+      const alternate = printings.find((printing) => (
+        printing.language === comparisonLanguage && printing.language !== card.language
+      )) ?? printings.find((printing) => printing.language !== card.language)
+      if (!alternate) throw new Error('Não há outra impressão disponível para comparar')
+      return comparisonService.addMany([card, alternate])
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['card-comparison'] })
+      navigate('/compare')
+    },
   })
   const favoriteMutation = useMutation({
     mutationFn: async () => {
@@ -454,6 +470,27 @@ export function CardDetailPage() {
                       </IonSelectOption>
                     ))}
                   </IonSelect>
+                  <IonSelect
+                    label="Comparar com"
+                    interface="popover"
+                    value={comparisonLanguage || printings.find((printing) => printing.language !== card.language)?.language}
+                    onIonChange={(event) => setComparisonLanguage(String(event.detail.value))}
+                  >
+                    {printings.filter((printing) => printing.language !== card.language).map((printing) => (
+                      <IonSelectOption key={printing.language} value={printing.language}>
+                        {catalogLanguages.find((entry) => entry.code === printing.language)?.name ?? printing.language}
+                        {printing.name !== card.name ? ` · ${printing.name}` : ''}
+                      </IonSelectOption>
+                    ))}
+                  </IonSelect>
+                  <IonButton
+                    fill="outline"
+                    disabled={comparePrintingMutation.isPending || printings.length < 2}
+                    onClick={() => comparePrintingMutation.mutate()}
+                  >
+                    Comparar impressões lado a lado
+                  </IonButton>
+                  {comparePrintingMutation.isError && <p className="form-error">{comparePrintingMutation.error.message}</p>}
                   <p className="source-note">Cada versão preserva nome, arte, coleção, número, raridade e ID publicados pela fonte.</p>
                 </section>
               )}

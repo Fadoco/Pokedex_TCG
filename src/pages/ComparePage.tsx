@@ -26,7 +26,7 @@ function CompareColumn({ card, onRemove }: { card: ComparisonCard; onRemove: (ca
         placeholderClassName="compare-image-placeholder"
       />
       <h2>{card.name}</h2>
-      <span className="compare-set">{card.setName ?? 'Colecao nao informada'} · {card.localNumber}</span>
+      <span className="compare-set">{card.setName ?? 'Colecao nao informada'} · {card.localNumber} · {(card.language ?? 'en').toUpperCase()}</span>
       <ComparisonValue label="HP" value={card.hp} />
       <ComparisonValue label="Raridade" value={card.rarity} />
       <ComparisonValue
@@ -81,7 +81,7 @@ export function ComparePage() {
             <div className="compare-grid">
               {cards.map((card) => (
                 <CompareColumn
-                  key={`${card.source}:${card.id}`}
+                  key={`${card.source}:${card.language ?? 'en'}:${card.id}`}
                   card={card}
                   onRemove={(item) => removeMutation.mutate(item)}
                 />

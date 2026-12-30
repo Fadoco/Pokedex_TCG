@@ -78,6 +78,7 @@ describe('Firestore collection sync rules', () => {
           language: 'en',
           name: 'Pikachu',
           cardNumber: '1',
+          types: ['Lightning'],
           quantity: 2,
           condition: 'Near Mint',
           finish: 'Holo',

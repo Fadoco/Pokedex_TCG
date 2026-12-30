@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   IonAlert,
   IonButton,
+  IonCheckbox,
   IonContent,
   IonHeader,
   IonInput,
@@ -21,7 +22,8 @@ import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
 import { collectionService } from '../services/collectionService'
 import { cardCatalogService } from '../services/api/cardCatalogService'
-import { buildCollectionSetProgress } from '../services/collectionProgressService'
+import { buildCollectionSetProgress, calculateExpansionPace } from '../services/collectionProgressService'
+import { collectionPlanService } from '../services/collectionPlanService'
 import { tradeListService } from '../services/tradeListService'
 import { accountService } from '../services/firebase/firebaseClient'
 import { cloudShareService } from '../services/firebase/cloudShareService'
@@ -79,6 +81,9 @@ function CollectionCard({
   onEdit,
   onRemove,
   onTradeChange,
+  selectionMode,
+  selected,
+  onToggleSelection,
 }: {
   item: UserCollectionItem
   mode: ViewMode
@@ -86,6 +91,9 @@ function CollectionCard({
   onEdit: (item: UserCollectionItem) => void
   onRemove: (item: UserCollectionItem) => void
   onTradeChange: (key: string, quantity: number, maxAvailable: number) => void
+  selectionMode: boolean
+  selected: boolean
+  onToggleSelection: (key: string, selected: boolean) => void
 }) {
   const navigate = useNavigate()
   return (
@@ -104,6 +112,15 @@ function CollectionCard({
       <div className="album-card-info">
         <strong>{item.name}</strong>
         <span>{item.setName ?? 'Coleção não informada'} · {item.cardNumber}</span>
+        {selectionMode && (
+          <IonCheckbox
+            checked={selected}
+            aria-label={`Selecionar ${item.name}`}
+            onIonChange={(event) => onToggleSelection(item.key, event.detail.checked)}
+          >
+            Selecionar
+          </IonCheckbox>
+        )}
         <span className="album-card-tags">
           {item.rarity && <span>{item.rarity}</span>}
           <span>{item.language ?? 'en'}</span>
@@ -161,6 +178,12 @@ export function CollectionPage() {
     'all',
   ))
   const [languageFilter, setLanguageFilter] = useState<string>(() => localStorage.getItem('carddex:collection-language') ?? 'all')
+  const [rarityFilter, setRarityFilter] = useState<string>(() => localStorage.getItem('carddex:collection-rarity') ?? 'all')
+  const [typeFilter, setTypeFilter] = useState<string>(() => localStorage.getItem('carddex:collection-type') ?? 'all')
+  const [setFilter, setSetFilter] = useState<string>(() => localStorage.getItem('carddex:collection-set') ?? 'all')
+  const [categoryFilter, setCategoryFilter] = useState<string>(() => localStorage.getItem('carddex:collection-category') ?? 'all')
+  const [finishFilter, setFinishFilter] = useState<string>(() => localStorage.getItem('carddex:collection-finish') ?? 'all')
+  const [duplicatesOnly, setDuplicatesOnly] = useState(() => localStorage.getItem('carddex:collection-duplicates') === 'true')
   const [groupMode, setGroupMode] = useState<GroupMode>(() => storedChoice(
     'carddex:collection-group',
     ['none', 'set', 'language', 'category'] as const,
@@ -176,18 +199,47 @@ export function CollectionPage() {
   const [filterStorageError, setFilterStorageError] = useState<string | null>(null)
   const [progressOpen, setProgressOpen] = useState(false)
   const [progressLanguage, setProgressLanguage] = useState('all')
+  const [planDates, setPlanDates] = useState<Record<string, string>>({})
   const [tradeShareConfirmation, setTradeShareConfirmation] = useState(false)
   const [tradeShareError, setTradeShareError] = useState<string | null>(null)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const [batchEditOpen, setBatchEditOpen] = useState(false)
+  const [batchCondition, setBatchCondition] = useState('unchanged')
+  const [batchFinish, setBatchFinish] = useState('unchanged')
+  const [applyBatchCategory, setApplyBatchCategory] = useState(false)
+  const [batchCategory, setBatchCategory] = useState('')
+  const [applyBatchLocation, setApplyBatchLocation] = useState(false)
+  const [batchLocation, setBatchLocation] = useState('')
+  const [batchEditMessage, setBatchEditMessage] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
   const columns = useResponsiveGridColumns(viewMode)
   const collectionQuery = useInfiniteQuery({
-    queryKey: ['user-collection-page', query, conditionFilter, languageFilter, sortMode],
+    queryKey: [
+      'user-collection-page',
+      query,
+      conditionFilter,
+      languageFilter,
+      rarityFilter,
+      typeFilter,
+      setFilter,
+      categoryFilter,
+      finishFilter,
+      duplicatesOnly,
+      sortMode,
+    ],
     queryFn: ({ pageParam }) => collectionService.search({
       query,
       condition: conditionFilter,
       language: languageFilter,
+      rarity: rarityFilter,
+      type: typeFilter,
+      setName: setFilter,
+      category: categoryFilter,
+      finish: finishFilter,
+      duplicatesOnly,
       sort: sortMode,
       cursor: pageParam ?? undefined,
       pageSize: collectionPageSize,
@@ -214,6 +266,21 @@ export function CollectionPage() {
     },
     enabled: progressOpen,
     staleTime: 0,
+  })
+  const expansionPlansQuery = useQuery({
+    queryKey: ['collection-expansion-plans'],
+    queryFn: () => collectionPlanService.list(),
+    enabled: progressOpen,
+  })
+  const saveExpansionPlanMutation = useMutation({
+    mutationFn: async ({ progress, targetDate }: { progress: NonNullable<typeof progressQuery.data>[number]; targetDate: string }) => (
+      collectionPlanService.save(progress, targetDate)
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['collection-expansion-plans'] }),
+  })
+  const removeExpansionPlanMutation = useMutation({
+    mutationFn: async (key: string) => collectionPlanService.remove(key),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['collection-expansion-plans'] }),
   })
   const removeMutation = useMutation({
     mutationFn: async (key: string) => {
@@ -247,6 +314,7 @@ export function CollectionPage() {
       storageLocation: item.storageLocation,
       notes: item.notes,
       category: item.category,
+      types: item.types,
     }),
     onSuccess: async () => {
       await Promise.all([
@@ -262,6 +330,34 @@ export function CollectionPage() {
       tradeListService.setQuantity(key, quantity, maxAvailable)
     ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['trade-quantities'] }),
+  })
+  const batchEditMutation = useMutation({
+    mutationFn: () => {
+      const changes: Partial<Pick<UserCollectionItem, 'condition' | 'finish' | 'category' | 'storageLocation'>> = {}
+      const selectedCondition = conditions.find((condition) => condition === batchCondition)
+      if (selectedCondition) changes.condition = selectedCondition
+      if (batchFinish !== 'unchanged') changes.finish = batchFinish
+      if (applyBatchCategory) changes.category = batchCategory.trim() || undefined
+      if (applyBatchLocation) changes.storageLocation = batchLocation.trim() || undefined
+      return collectionService.updateMany(selectedKeys, changes)
+    },
+    onSuccess: async (updatedItems) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+      ])
+      setBatchEditOpen(false)
+      setSelectedKeys([])
+      setSelectionMode(false)
+      setBatchCondition('unchanged')
+      setBatchFinish('unchanged')
+      setApplyBatchCategory(false)
+      setBatchCategory('')
+      setApplyBatchLocation(false)
+      setBatchLocation('')
+      setBatchEditMessage(`${updatedItems.length} carta(s) atualizada(s).`)
+    },
   })
   const tradeShareMutation = useMutation({
     mutationFn: async () => {
@@ -298,6 +394,7 @@ export function CollectionPage() {
   const visibleProgress = (progressQuery.data ?? []).filter((entry) => (
     progressLanguage === 'all' || entry.language === progressLanguage
   ))
+  const expansionPlans = new Map((expansionPlansQuery.data ?? []).map((plan) => [plan.key, plan]))
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') return [['', filteredItems] as const]
@@ -367,6 +464,8 @@ export function CollectionPage() {
 
             <div className="collection-feature-actions">
               <IonButton fill="outline" onClick={() => setProgressOpen(true)}>Progresso por expansão</IonButton>
+              <IonButton fill="outline" disabled={totalQuantity === 0} onClick={() => navigate('/collection/print')}>Imprimir álbum</IonButton>
+              <IonButton fill="outline" onClick={() => navigate('/decks')}>Construtor de decks</IonButton>
               <IonButton
                 fill="outline"
                 disabled={tradeCardCount === 0 || tradeQuery.isError}
@@ -399,7 +498,7 @@ export function CollectionPage() {
               <IonSearchbar
                 value={query}
                 debounce={250}
-                placeholder="Buscar por nome, coleção, número ou categoria"
+                placeholder="Buscar por nome, coleção, número ou pasta"
                 onIonInput={(event) => {
                   scrollElement?.scrollTo({ top: 0 })
                   setQuery(String(event.detail.value ?? ''))
@@ -422,6 +521,66 @@ export function CollectionPage() {
                     <IonSelectOption key={language} value={language}>{language.toUpperCase()}</IonSelectOption>
                   ))}
                 </IonSelect>
+                <IonSelect label="Raridade" value={rarityFilter} interface="popover" onIonChange={(event) => {
+                  scrollElement?.scrollTo({ top: 0 })
+                  updateStoredChoice('carddex:collection-rarity', event.detail.value, setRarityFilter, setFilterStorageError)
+                }}>
+                  <IonSelectOption value="all">Todas</IonSelectOption>
+                  {(summary?.rarities ?? []).map((rarity) => (
+                    <IonSelectOption key={rarity} value={rarity}>{rarity}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonSelect label="Tipo" value={typeFilter} interface="popover" onIonChange={(event) => {
+                  scrollElement?.scrollTo({ top: 0 })
+                  updateStoredChoice('carddex:collection-type', event.detail.value, setTypeFilter, setFilterStorageError)
+                }}>
+                  <IonSelectOption value="all">Todos</IonSelectOption>
+                  {(summary?.types ?? []).map((type) => (
+                    <IonSelectOption key={type} value={type}>{type}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonSelect label="Expansão" value={setFilter} interface="popover" onIonChange={(event) => {
+                  scrollElement?.scrollTo({ top: 0 })
+                  updateStoredChoice('carddex:collection-set', event.detail.value, setSetFilter, setFilterStorageError)
+                }}>
+                  <IonSelectOption value="all">Todas</IonSelectOption>
+                  {(summary?.setNames ?? []).map((setName) => (
+                    <IonSelectOption key={setName} value={setName}>{setName}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonSelect label="Pasta/etiqueta" value={categoryFilter} interface="popover" onIonChange={(event) => {
+                  scrollElement?.scrollTo({ top: 0 })
+                  updateStoredChoice('carddex:collection-category', event.detail.value, setCategoryFilter, setFilterStorageError)
+                }}>
+                  <IonSelectOption value="all">Todas</IonSelectOption>
+                  {(summary?.categories ?? []).map((category) => (
+                    <IonSelectOption key={category} value={category}>{category}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonSelect label="Acabamento" value={finishFilter} interface="popover" onIonChange={(event) => {
+                  scrollElement?.scrollTo({ top: 0 })
+                  updateStoredChoice('carddex:collection-finish', event.detail.value, setFinishFilter, setFilterStorageError)
+                }}>
+                  <IonSelectOption value="all">Todos</IonSelectOption>
+                  {(summary?.finishes ?? []).map((finish) => (
+                    <IonSelectOption key={finish} value={finish}>{finish}</IonSelectOption>
+                  ))}
+                </IonSelect>
+                <IonCheckbox
+                  checked={duplicatesOnly}
+                  onIonChange={(event) => {
+                    scrollElement?.scrollTo({ top: 0 })
+                    setDuplicatesOnly(event.detail.checked)
+                    try {
+                      localStorage.setItem('carddex:collection-duplicates', String(event.detail.checked))
+                      setFilterStorageError(null)
+                    } catch (error) {
+                      setFilterStorageError(error instanceof Error ? error.message : 'Não foi possível guardar o filtro')
+                    }
+                  }}
+                >
+                  Somente duplicadas
+                </IonCheckbox>
                 <IonSelect label="Ordenar" value={sortMode} interface="popover" onIonChange={(event) => {
                   scrollElement?.scrollTo({ top: 0 })
                   updateStoredChoice('carddex:collection-sort', event.detail.value, setSortMode, setFilterStorageError)
@@ -437,9 +596,40 @@ export function CollectionPage() {
                 }}>
                   <IonSelectOption value="set">Coleção</IonSelectOption>
                   <IonSelectOption value="language">Idioma</IonSelectOption>
-                  <IonSelectOption value="category">Categoria personalizada</IonSelectOption>
+                  <IonSelectOption value="category">Pasta/etiqueta</IonSelectOption>
                   <IonSelectOption value="none">Sem agrupamento</IonSelectOption>
                 </IonSelect>
+              </div>
+              <p className="source-note">O filtro por tipo usa os dados registrados ao adicionar a carta pelo catálogo; cartas antigas sem tipo não são classificadas até serem atualizadas.</p>
+              <div className="collection-batch-toolbar">
+                <IonButton
+                  fill={selectionMode ? 'solid' : 'outline'}
+                  onClick={() => {
+                    setSelectionMode((current) => !current)
+                    setSelectedKeys([])
+                  }}
+                >
+                  {selectionMode ? 'Cancelar seleção' : 'Editar em lote'}
+                </IonButton>
+                {selectionMode && (
+                  <>
+                    <span>{selectedKeys.length} selecionada(s)</span>
+                    <IonButton
+                      fill="clear"
+                      onClick={() => setSelectedKeys((current) => {
+                        const loaded = items.map((item) => item.key)
+                        return loaded.every((key) => current.includes(key))
+                          ? current.filter((key) => !loaded.includes(key))
+                          : [...new Set([...current, ...loaded])]
+                      })}
+                    >
+                      Selecionar cartas carregadas
+                    </IonButton>
+                    <IonButton disabled={selectedKeys.length === 0} onClick={() => setBatchEditOpen(true)}>
+                      Editar selecionadas
+                    </IonButton>
+                  </>
+                )}
               </div>
               <div className="collection-view-switcher" role="group" aria-label="Modo de visualização">
                 {viewOptions.map((option) => (
@@ -459,6 +649,7 @@ export function CollectionPage() {
             </div>
 
             {filterStorageError && <p className="form-error">{filterStorageError}</p>}
+            {batchEditMessage && <p className="success-note" role="status">{batchEditMessage}</p>}
             {removeMutation.isError && <p className="form-error">{removeMutation.error.message}</p>}
             {saveMutation.isError && <p className="form-error">{saveMutation.error.message}</p>}
 
@@ -503,6 +694,11 @@ export function CollectionPage() {
                             tradeQuantity={Math.min(tradeQuantities[item.key] ?? 0, Math.max(0, item.quantity - 1))}
                             onEdit={setEditingItem}
                             onRemove={setPendingRemoval}
+                            selectionMode={selectionMode}
+                            selected={selectedKeys.includes(item.key)}
+                            onToggleSelection={(key, selected) => setSelectedKeys((current) => (
+                              selected ? [...new Set([...current, key])] : current.filter((entry) => entry !== key)
+                            ))}
                             onTradeChange={(key, quantity, maxAvailable) => tradeMutation.mutate({
                               key,
                               quantity,
@@ -538,7 +734,7 @@ export function CollectionPage() {
               <IonSelect label="Acabamento" value={editingItem.finish} onIonChange={(event) => updateEditingItem({ finish: event.detail.value })}>
                 {['Normal', 'Holo', 'Reverse Holo', 'First Edition', 'Other'].map((finish) => <IonSelectOption key={finish} value={finish}>{finish}</IonSelectOption>)}
               </IonSelect>
-              <IonInput label="Categoria personalizada" value={editingItem.category ?? ''} onIonInput={(event) => updateEditingItem({ category: String(event.detail.value ?? '') || undefined })} />
+              <IonInput label="Pasta/etiqueta" value={editingItem.category ?? ''} onIonInput={(event) => updateEditingItem({ category: String(event.detail.value ?? '') || undefined })} />
               <IonInput label="Data de aquisição" type="date" value={editingItem.acquiredAt ?? ''} onIonInput={(event) => updateEditingItem({ acquiredAt: String(event.detail.value ?? '') || undefined })} />
               <div className="purchase-input-row">
                 <IonInput label="Valor pago por carta" type="number" min="0" step="0.01" value={editingItem.purchasePrice ?? ''} onIonInput={(event) => updateEditingItem({ purchasePrice: event.detail.value ? Number(event.detail.value) : undefined })} />
@@ -562,6 +758,51 @@ export function CollectionPage() {
         </IonContent>
       </IonModal>
 
+      <IonModal isOpen={batchEditOpen} onDidDismiss={() => setBatchEditOpen(false)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Editar {selectedKeys.length} carta(s)</IonTitle>
+            <IonButton slot="end" fill="clear" onClick={() => setBatchEditOpen(false)}>Fechar</IonButton>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <div className="collection-editor">
+            <p>Os campos não selecionados permanecem como estão. Valores vazios apagam categoria ou local de armazenamento.</p>
+            <IonSelect label="Conservação" value={batchCondition} onIonChange={(event) => setBatchCondition(String(event.detail.value))}>
+              <IonSelectOption value="unchanged">Manter atual</IonSelectOption>
+              {conditions.map((condition) => <IonSelectOption key={condition} value={condition}>{condition}</IonSelectOption>)}
+            </IonSelect>
+            <IonSelect label="Acabamento" value={batchFinish} onIonChange={(event) => setBatchFinish(String(event.detail.value))}>
+              <IonSelectOption value="unchanged">Manter atual</IonSelectOption>
+              {['Normal', 'Holo', 'Reverse Holo', 'First Edition', 'Other'].map((finish) => (
+                <IonSelectOption key={finish} value={finish}>{finish}</IonSelectOption>
+              ))}
+            </IonSelect>
+            <IonCheckbox checked={applyBatchCategory} onIonChange={(event) => setApplyBatchCategory(event.detail.checked)}>
+              Aplicar categoria personalizada
+            </IonCheckbox>
+            {applyBatchCategory && (
+              <IonInput label="Pasta/etiqueta" value={batchCategory} onIonInput={(event) => setBatchCategory(String(event.detail.value ?? ''))} />
+            )}
+            <IonCheckbox checked={applyBatchLocation} onIonChange={(event) => setApplyBatchLocation(event.detail.checked)}>
+              Aplicar local de armazenamento
+            </IonCheckbox>
+            {applyBatchLocation && (
+              <IonInput label="Local" value={batchLocation} onIonInput={(event) => setBatchLocation(String(event.detail.value ?? ''))} />
+            )}
+            {batchEditMutation.isError && <p className="form-error" role="alert">{batchEditMutation.error.message}</p>}
+            <IonButton
+              expand="block"
+              disabled={batchEditMutation.isPending
+                || (batchCondition === 'unchanged' && batchFinish === 'unchanged' && !applyBatchCategory && !applyBatchLocation)}
+              onClick={() => batchEditMutation.mutate()}
+            >
+              {batchEditMutation.isPending ? 'Atualizando...' : 'Aplicar alterações'}
+            </IonButton>
+          </div>
+        </IonContent>
+      </IonModal>
+
       <IonModal isOpen={progressOpen} onDidDismiss={() => setProgressOpen(false)}>
         <IonHeader>
           <IonToolbar>
@@ -571,6 +812,7 @@ export function CollectionPage() {
         </IonHeader>
         <IonContent className="ion-padding">
           <p className="source-note">O cálculo compara cartas únicas da sua coleção com os idiomas e expansões baixados neste dispositivo.</p>
+          <p className="source-note">As metas ficam somente neste aparelho e não são incluídas na sincronização da coleção.</p>
           {progressQuery.isLoading ? (
             <div className="loading-state"><IonSpinner name="crescent" /><span>Calculando progresso local...</span></div>
           ) : progressQuery.isError ? (
@@ -584,17 +826,65 @@ export function CollectionPage() {
                 ))}
               </IonSelect>
               <div className="set-progress-list">
-                {visibleProgress.map((entry) => (
-                  <article className="set-progress-card" key={`${entry.source}:${entry.language}:${entry.setName}`}>
-                    <div>
-                      <strong>{entry.setName}</strong>
-                      <span>{entry.language.toUpperCase()} · {entry.ownedCards}/{entry.totalCards} cartas · {entry.missingCards} faltantes</span>
-                    </div>
-                    <strong>{entry.percentage}%</strong>
-                    <progress value={entry.percentage} max="100" aria-label={`${entry.percentage}% de ${entry.setName} em ${entry.language}`} />
-                  </article>
-                ))}
+                {visibleProgress.map((entry) => {
+                  const planKey = collectionPlanService.keyFor(entry)
+                  const plan = expansionPlans.get(planKey)
+                  const targetDate = planDates[planKey] ?? plan?.targetDate ?? ''
+                  const pace = plan ? calculateExpansionPace(entry.missingCards, plan.targetDate) : null
+                  return (
+                    <article className="set-progress-card" key={planKey}>
+                      <div>
+                        <strong>{entry.setName}</strong>
+                        <span>{entry.language.toUpperCase()} · {entry.ownedCards}/{entry.totalCards} cartas · {entry.missingCards} faltantes</span>
+                      </div>
+                      <strong>{entry.percentage}%</strong>
+                      <progress value={entry.percentage} max="100" aria-label={`${entry.percentage}% de ${entry.setName} em ${entry.language}`} />
+                      <div className="set-progress-plan">
+                        <IonInput
+                          type="date"
+                          label="Meta até"
+                          value={targetDate}
+                          onIonInput={(event) => setPlanDates((current) => ({
+                            ...current,
+                            [planKey]: String(event.detail.value ?? ''),
+                          }))}
+                        />
+                        {plan && (
+                          <span>
+                            {entry.missingCards === 0
+                              ? 'Meta concluída'
+                              : pace?.cardsPerWeek === null
+                                ? 'Prazo atingido; ajuste a data'
+                                : `${pace?.cardsPerWeek} carta(s) por semana · ${pace?.daysRemaining} dia(s) restantes`}
+                          </span>
+                        )}
+                        <div>
+                          <IonButton
+                            size="small"
+                            disabled={!targetDate || saveExpansionPlanMutation.isPending}
+                            onClick={() => saveExpansionPlanMutation.mutate({ progress: entry, targetDate })}
+                          >
+                            Salvar meta
+                          </IonButton>
+                          {plan && (
+                            <IonButton
+                              size="small"
+                              fill="clear"
+                              disabled={removeExpansionPlanMutation.isPending}
+                              onClick={() => removeExpansionPlanMutation.mutate(planKey)}
+                            >
+                              Remover meta
+                            </IonButton>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
+              {expansionPlansQuery.isError && <p className="form-error" role="alert">{expansionPlansQuery.error.message}</p>}
+              {saveExpansionPlanMutation.isError && <p className="form-error" role="alert">{saveExpansionPlanMutation.error.message}</p>}
+              {removeExpansionPlanMutation.isError && <p className="form-error" role="alert">{removeExpansionPlanMutation.error.message}</p>}
             </>
           ) : (
             <div className="empty-state">

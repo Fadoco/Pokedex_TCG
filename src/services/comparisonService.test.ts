@@ -46,4 +46,24 @@ describe('comparisonService', () => {
 
     expect(() => comparisonService.add(card('4'))).toThrow('ate 3 cartas')
   })
+
+  it('adds two language printings as one comparison update', () => {
+    const portuguese = { ...card('same'), language: 'pt', name: 'Carta' }
+    const english = { ...card('same'), language: 'en', name: 'Card' }
+
+    expect(comparisonService.addMany([portuguese, english])).toHaveLength(2)
+    expect(comparisonService.list().map((entry) => entry.language)).toEqual(['pt', 'en'])
+  })
+
+  it('does not partially add printings when the comparison is full', () => {
+    comparisonService.add(card('1'))
+    comparisonService.add(card('2'))
+    comparisonService.add(card('3'))
+
+    expect(() => comparisonService.addMany([
+      { ...card('4'), language: 'pt' },
+      { ...card('5'), language: 'fr' },
+    ])).toThrow('ate 3 cartas')
+    expect(comparisonService.list()).toHaveLength(3)
+  })
 })

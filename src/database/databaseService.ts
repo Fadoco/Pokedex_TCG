@@ -85,6 +85,7 @@ function normalizeCollectionRow(row: Record<string, unknown>): UserCollectionIte
     setName: typeof row.set_name === 'string' ? row.set_name : undefined,
     cardNumber: String(row.card_number),
     rarity: typeof row.rarity === 'string' ? row.rarity : undefined,
+    types: parseCollectionTypes(row.types_json),
     quantity: Number(row.quantity),
     condition: String(row.condition) as UserCollectionItem['condition'],
     finish: String(row.finish),
@@ -98,6 +99,18 @@ function normalizeCollectionRow(row: Record<string, unknown>): UserCollectionIte
     category: typeof row.category === 'string' ? row.category : undefined,
     updatedAt: String(row.updated_at),
   }
+}
+
+function parseCollectionTypes(value: unknown): string[] | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  const parsed: unknown = JSON.parse(value)
+  if (!Array.isArray(parsed)) throw new Error('Os tipos de carta salvos na coleção estão inválidos')
+  const types: string[] = []
+  for (const type of parsed) {
+    if (typeof type !== 'string') throw new Error('Os tipos de carta salvos na coleção estão inválidos')
+    types.push(type)
+  }
+  return types
 }
 
 function normalizeIndexedCollectionItem(item: UserCollectionItem): UserCollectionItem {
@@ -159,12 +172,16 @@ class NativeSqliteAdapter implements DatabaseAdapter {
       purchase_currency TEXT,
       storage_location TEXT,
       notes TEXT,
+      types_json TEXT,
       updated_at TEXT NOT NULL,
       UNIQUE(source_name, card_id, language_code)
     )`)
     const collectionColumns = await this.database.query('PRAGMA table_info(collection_items)')
     if (!(collectionColumns.values ?? []).some((column) => column.name === 'category')) {
       await this.database.execute('ALTER TABLE collection_items ADD COLUMN category TEXT')
+    }
+    if (!(collectionColumns.values ?? []).some((column) => column.name === 'types_json')) {
+      await this.database.execute('ALTER TABLE collection_items ADD COLUMN types_json TEXT')
     }
     for (const statement of migrations) await this.database.execute(statement)
     await this.database.execute(
@@ -398,7 +415,7 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const result = await this.getDb().query(
       `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
         card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
-        purchase_currency, storage_location, notes, category, updated_at
+        purchase_currency, storage_location, notes, category, types_json, updated_at
        FROM collection_items ORDER BY updated_at DESC`,
     )
     return (result.values ?? []).map(normalizeCollectionRow)
@@ -416,6 +433,27 @@ class NativeSqliteAdapter implements DatabaseAdapter {
       where.push('language_code = ?')
       values.push(options.language)
     }
+    if (options.rarity && options.rarity !== 'all') {
+      where.push('rarity = ?')
+      values.push(options.rarity)
+    }
+    if (options.type && options.type !== 'all') {
+      where.push('types_json LIKE ?')
+      values.push(`%"${options.type}"%`)
+    }
+    if (options.setName && options.setName !== 'all') {
+      where.push('set_name = ?')
+      values.push(options.setName)
+    }
+    if (options.category && options.category !== 'all') {
+      where.push('category = ?')
+      values.push(options.category)
+    }
+    if (options.finish && options.finish !== 'all') {
+      where.push('finish = ?')
+      values.push(options.finish)
+    }
+    if (options.duplicatesOnly) where.push('quantity > 1')
     const search = (options.query ?? '').trim()
     if (search) {
       const pattern = `%${search}%`
@@ -454,7 +492,7 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const result = await db.query(
       `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
         card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
-        purchase_currency, storage_location, notes, category, updated_at
+        purchase_currency, storage_location, notes, category, types_json, updated_at
        FROM collection_items ${whereSql}
        ORDER BY ${orderBy}
        LIMIT ?`,
@@ -488,6 +526,21 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const languages = await db.query(
       `SELECT DISTINCT language_code FROM collection_items ORDER BY language_code`,
     )
+    const rarities = await db.query(
+      `SELECT DISTINCT rarity FROM collection_items WHERE rarity IS NOT NULL AND rarity <> '' ORDER BY rarity COLLATE NOCASE`,
+    )
+    const categories = await db.query(
+      `SELECT DISTINCT category FROM collection_items WHERE category IS NOT NULL AND category <> '' ORDER BY category COLLATE NOCASE`,
+    )
+    const types = await db.query(
+      `SELECT DISTINCT types_json FROM collection_items WHERE types_json IS NOT NULL AND types_json <> ''`,
+    )
+    const setNames = await db.query(
+      `SELECT DISTINCT set_name FROM collection_items WHERE set_name IS NOT NULL AND set_name <> '' ORDER BY set_name COLLATE NOCASE`,
+    )
+    const finishes = await db.query(
+      `SELECT DISTINCT finish FROM collection_items WHERE finish <> '' ORDER BY finish COLLATE NOCASE`,
+    )
     const investedByCurrency: Record<string, number> = {}
     for (const row of invested.values ?? []) {
       investedByCurrency[String(row.purchase_currency)] = Number(row.amount)
@@ -498,6 +551,13 @@ class NativeSqliteAdapter implements DatabaseAdapter {
       duplicateQuantity: Number(totals.values?.[0]?.duplicate_quantity ?? 0),
       investedByCurrency,
       languages: (languages.values ?? []).map((row) => String(row.language_code)),
+      rarities: (rarities.values ?? []).map((row) => String(row.rarity)),
+      categories: (categories.values ?? []).map((row) => String(row.category)),
+      types: [...new Set((types.values ?? []).flatMap((row) => {
+        return parseCollectionTypes(row.types_json) ?? []
+      }))].sort((left, right) => left.localeCompare(right)),
+      setNames: (setNames.values ?? []).map((row) => String(row.set_name)),
+      finishes: (finishes.values ?? []).map((row) => String(row.finish)),
     }
   }
 
@@ -507,22 +567,22 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const sql = `INSERT INTO collection_items (
       item_key, source_name, card_id, language_code, name, image_small, set_name, card_number,
       rarity, quantity, condition, finish, acquired_at, purchase_price, purchase_currency,
-      storage_location, notes, category, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      storage_location, notes, category, types_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(item_key) DO UPDATE SET
       name = excluded.name, image_small = excluded.image_small, set_name = excluded.set_name,
       card_number = excluded.card_number, rarity = excluded.rarity, quantity = excluded.quantity,
       condition = excluded.condition, finish = excluded.finish, acquired_at = excluded.acquired_at,
       purchase_price = excluded.purchase_price, purchase_currency = excluded.purchase_currency,
       storage_location = excluded.storage_location, notes = excluded.notes, category = excluded.category,
-      updated_at = excluded.updated_at`
+      types_json = excluded.types_json, updated_at = excluded.updated_at`
     await db.executeSet(items.map((item) => ({
       statement: sql,
       values: [
         item.key, item.source, item.cardId, item.language ?? 'en', item.name, item.imageSmall ?? null,
         item.setName ?? null, item.cardNumber, item.rarity ?? null, item.quantity, item.condition,
         item.finish, item.acquiredAt ?? null, item.purchasePrice ?? null, item.purchaseCurrency ?? null,
-        item.storageLocation ?? null, item.notes ?? null, item.category ?? null, item.updatedAt,
+        item.storageLocation ?? null,         item.notes ?? null, item.category ?? null, item.types ? JSON.stringify(item.types) : null, item.updatedAt,
       ],
     })))
   }
@@ -576,7 +636,7 @@ class WebStorageAdapter implements DatabaseAdapter {
 
   async initialize() {
     this.database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('pokedex-tcg', 10)
+      const request = indexedDB.open('pokedex-tcg', 11)
       let blockedTimer: number | undefined
       const clearBlockedTimer = () => {
         if (blockedTimer !== undefined) window.clearTimeout(blockedTimer)
@@ -591,11 +651,15 @@ class WebStorageAdapter implements DatabaseAdapter {
           store.createIndex('setId', 'setId')
           store.createIndex('rarity', 'rarity')
           store.createIndex('language', 'language')
+          store.createIndex('language-name', ['language', 'name'])
           store.createIndex('sourceCardId', ['source', 'id'])
         } else {
           const store = request.transaction?.objectStore('cards')
           if (store && !store.indexNames.contains('setId')) store.createIndex('setId', 'setId')
           if (store && !store.indexNames.contains('language')) store.createIndex('language', 'language')
+          if (store && !store.indexNames.contains('language-name')) {
+            store.createIndex('language-name', ['language', 'name'])
+          }
           if (store && !store.indexNames.contains('sourceCardId')) store.createIndex('sourceCardId', ['source', 'id'])
         }
         if (!database.objectStoreNames.contains('image-overrides')) {
@@ -729,7 +793,10 @@ class WebStorageAdapter implements DatabaseAdapter {
     const start = (page - 1) * pageSize
     return new Promise<CardSearchResult>((resolve, reject) => {
       const transaction = this.getDb().transaction('cards', 'readonly')
-      const request = transaction.objectStore('cards').index('name').openCursor()
+      const store = transaction.objectStore('cards')
+      const request = language === 'all'
+        ? store.index('name').openCursor()
+        : store.index('language-name').openCursor(IDBKeyRange.bound([language], [language, []]))
       const matchingCards: CatalogCard[] = []
       let totalCount = 0
       request.onsuccess = () => {
@@ -947,10 +1014,16 @@ class WebStorageAdapter implements DatabaseAdapter {
         const item = normalizeIndexedCollectionItem(cursor.value as UserCollectionItem)
         const matchesCondition = !options.condition || options.condition === 'all' || item.condition === options.condition
         const matchesLanguage = !options.language || options.language === 'all' || (item.language ?? 'en') === options.language
+        const matchesRarity = !options.rarity || options.rarity === 'all' || item.rarity === options.rarity
+        const matchesType = !options.type || options.type === 'all' || item.types?.includes(options.type)
+        const matchesSet = !options.setName || options.setName === 'all' || item.setName === options.setName
+        const matchesCategory = !options.category || options.category === 'all' || item.category === options.category
+        const matchesFinish = !options.finish || options.finish === 'all' || item.finish === options.finish
+        const matchesDuplicates = !options.duplicatesOnly || item.quantity > 1
         const matchesQuery = !normalizedQuery || [
           item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
         ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery))
-        if (matchesCondition && matchesLanguage && matchesQuery) {
+        if (matchesCondition && matchesLanguage && matchesRarity && matchesType && matchesSet && matchesCategory && matchesFinish && matchesDuplicates && matchesQuery) {
           items.push(item)
           if (items.length > pageSize) return
         }
@@ -981,6 +1054,11 @@ class WebStorageAdapter implements DatabaseAdapter {
       let duplicateQuantity = 0
       const investedByCurrency: Record<string, number> = {}
       const languages = new Set<string>()
+      const rarities = new Set<string>()
+      const categories = new Set<string>()
+      const types = new Set<string>()
+      const setNames = new Set<string>()
+      const finishes = new Set<string>()
       request.onsuccess = () => {
         const cursor = request.result
         if (!cursor) return
@@ -989,6 +1067,11 @@ class WebStorageAdapter implements DatabaseAdapter {
         totalQuantity += item.quantity
         duplicateQuantity += Math.max(item.quantity - 1, 0)
         languages.add(item.language ?? 'en')
+        if (item.rarity) rarities.add(item.rarity)
+        if (item.category) categories.add(item.category)
+        item.types?.forEach((type) => types.add(type))
+        if (item.setName) setNames.add(item.setName)
+        if (item.finish) finishes.add(item.finish)
         if (item.purchasePrice !== undefined && item.purchaseCurrency) {
           investedByCurrency[item.purchaseCurrency] =
             (investedByCurrency[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
@@ -1004,6 +1087,11 @@ class WebStorageAdapter implements DatabaseAdapter {
         duplicateQuantity,
         investedByCurrency,
         languages: [...languages].sort(),
+        rarities: [...rarities].sort((left, right) => left.localeCompare(right)),
+        categories: [...categories].sort((left, right) => left.localeCompare(right)),
+        types: [...types].sort((left, right) => left.localeCompare(right)),
+        setNames: [...setNames].sort((left, right) => left.localeCompare(right)),
+        finishes: [...finishes].sort((left, right) => left.localeCompare(right)),
       })
     })
   }

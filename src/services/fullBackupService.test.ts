@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { unzipSync, zipSync } from 'fflate'
 import { defaultCollectorProfile } from '../interfaces/collector'
 import type { CollectionSyncChange } from '../interfaces/collection'
+import type { LocalDeck } from '../interfaces/deck'
+import type { CollectionExpansionPlan } from './collectionPlanService'
 import type { FullBackupDependencies } from './fullBackupService'
 import { FullBackupService } from './fullBackupService'
 
@@ -39,6 +41,16 @@ function createDependencies(): FullBackupDependencies {
     },
     comparison: {
       list: vi.fn().mockReturnValue([]),
+      replace: vi.fn(),
+    },
+    decks: {
+      list: vi.fn().mockReturnValue([]),
+      validateBackup: vi.fn((decks: unknown) => decks as LocalDeck[]),
+      replace: vi.fn(),
+    },
+    expansionPlans: {
+      list: vi.fn().mockReturnValue([]),
+      validateBackup: vi.fn((plans: unknown) => plans as CollectionExpansionPlan[]),
       replace: vi.fn(),
     },
     preferences: {
@@ -93,7 +105,6 @@ describe('FullBackupService', () => {
       catalogLanguage: 'en',
       onboardingComplete: false,
     })
-
   })
 
   it('backs up pending collection deletions so they remain syncable after restore', async () => {
@@ -111,6 +122,38 @@ describe('FullBackupService', () => {
 
     expect(dependencies.collection.validateSyncChanges).toHaveBeenCalledWith(pendingChanges)
     expect(dependencies.collection.restoreSyncChanges).toHaveBeenCalledWith(pendingChanges)
+  })
+
+  it('backs up and merges local decks and expansion goals as personal data', async () => {
+    const source = createDependencies()
+    const savedDeck: LocalDeck = {
+      id: 'deck-backup',
+      name: 'Deck salvo',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      cards: [],
+    }
+    const savedPlan: CollectionExpansionPlan = {
+      key: 'tcgdex:en:Base Set',
+      source: 'tcgdex',
+      language: 'en',
+      setName: 'Base Set',
+      targetDate: '2026-12-30',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    }
+    vi.mocked(source.decks.list).mockReturnValue([savedDeck])
+    vi.mocked(source.expansionPlans.list).mockReturnValue([savedPlan])
+    const archive = await new FullBackupService(source).export()
+
+    const target = createDependencies()
+    const localDeck: LocalDeck = { ...savedDeck, id: 'deck-local', name: 'Local' }
+    const localPlan: CollectionExpansionPlan = { ...savedPlan, key: 'tcgdex:pt:Base Set', language: 'pt' }
+    vi.mocked(target.decks.list).mockReturnValue([localDeck])
+    vi.mocked(target.expansionPlans.list).mockReturnValue([localPlan])
+    await new FullBackupService(target).restore(new File([archive], 'personal-data.zip'))
+
+    expect(target.decks.replace).toHaveBeenCalledWith([localDeck, savedDeck])
+    expect(target.expansionPlans.replace).toHaveBeenCalledWith([localPlan, savedPlan])
   })
 
   it('continues to restore full backup archives created with format version 2', async () => {
@@ -194,6 +237,70 @@ describe('FullBackupService', () => {
     })
   })
 
+  it('restores selected sections without changing unselected sections', async () => {
+    const source = createDependencies()
+    const archive = await new FullBackupService(source).export()
+    const target = createDependencies()
+    vi.mocked(target.collection.restoreBackup).mockResolvedValue(2)
+
+    await expect(new FullBackupService(target).restore(new File([archive], 'selected.zip'), {
+      collection: true,
+      profile: false,
+      personalData: true,
+      preferences: false,
+      images: false,
+    })).resolves.toEqual({ itemCount: 2, fullBackup: true })
+
+    expect(target.collection.restoreBackup).toHaveBeenCalled()
+    expect(target.collection.restoreSyncChanges).toHaveBeenCalledWith([])
+    expect(target.favorites.replace).toHaveBeenCalled()
+    expect(target.wishlist.replace).toHaveBeenCalled()
+    expect(target.trades.replace).toHaveBeenCalled()
+    expect(target.comparison.replace).toHaveBeenCalled()
+    expect(target.decks.replace).toHaveBeenCalledWith([])
+    expect(target.expansionPlans.replace).toHaveBeenCalledWith([])
+    expect(target.profile.save).not.toHaveBeenCalled()
+    expect(target.preferences.write).not.toHaveBeenCalled()
+    expect(target.profileMedia.importAll).not.toHaveBeenCalled()
+    expect(target.cardImages.importAll).not.toHaveBeenCalled()
+  })
+
+  it('preflights image content even when image restoration is not selected', async () => {
+    const dependencies = createDependencies()
+    const exported = await new FullBackupService(dependencies).export()
+    const files = unzipSync(new Uint8Array(await exported.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json'])) as {
+      profileMedia: Array<{ path: string }>
+    }
+    delete files[manifest.profileMedia[0].path]
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    const archive = zipSync(files)
+
+    await expect(new FullBackupService(dependencies).restore(
+      new File([new Uint8Array(archive).buffer], 'missing-image.zip'),
+      { images: false },
+    )).rejects.toThrow('imagem ausente')
+
+    expect(dependencies.collection.restoreBackup).not.toHaveBeenCalled()
+    expect(dependencies.profile.save).not.toHaveBeenCalled()
+    expect(dependencies.preferences.write).not.toHaveBeenCalled()
+  })
+
+  it('rejects unrecognized ZIP content instead of silently skipping it', async () => {
+    const dependencies = createDependencies()
+    const exported = await new FullBackupService(dependencies).export()
+    const files = unzipSync(new Uint8Array(await exported.arrayBuffer()))
+    files['unexpected.json'] = new TextEncoder().encode('{}')
+    const archive = zipSync(files)
+
+    await expect(new FullBackupService(dependencies).restore(
+      new File([new Uint8Array(archive).buffer], 'unexpected-file.zip'),
+    )).rejects.toThrow('arquivo não reconhecido')
+
+    expect(dependencies.collection.restoreBackup).not.toHaveBeenCalled()
+    expect(dependencies.profile.save).not.toHaveBeenCalled()
+  })
+
   it('validates the sync queue before restoring any backup data', async () => {
     const dependencies = createDependencies()
     const service = new FullBackupService(dependencies)
@@ -226,6 +333,39 @@ describe('FullBackupService', () => {
       .resolves.toEqual({ itemCount: 0, fullBackup: true })
     expect(dependencies.wishlist.replace).toHaveBeenCalledWith([])
     expect(dependencies.trades.replace).toHaveBeenCalledWith({})
+  })
+
+  it('continues to restore wishlist and trade data from version 4 archives', async () => {
+    const dependencies = createDependencies()
+    const wishlist = {
+      key: 'tcgdex:en:card-1',
+      cardId: 'card-1',
+      source: 'tcgdex' as const,
+      language: 'en',
+      name: 'Pikachu',
+      localNumber: '1',
+      addedAt: '2026-01-01T00:00:00.000Z',
+    }
+    vi.mocked(dependencies.wishlist.list).mockReturnValue([wishlist])
+    vi.mocked(dependencies.trades.list).mockReturnValue({ [wishlist.key]: 2 })
+    const exported = await new FullBackupService(dependencies).export()
+    const files = unzipSync(new Uint8Array(await exported.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json'])) as Record<string, unknown>
+    manifest.version = 4
+    delete manifest.decks
+    delete manifest.expansionPlans
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    const archive = zipSync(files)
+
+    const target = createDependencies()
+    await new FullBackupService(target).restore(
+      new File([new Uint8Array(archive).buffer], 'version-4.zip'),
+    )
+
+    expect(target.wishlist.replace).toHaveBeenCalledWith([wishlist])
+    expect(target.trades.replace).toHaveBeenCalledWith({ [wishlist.key]: 2 })
+    expect(target.decks.replace).toHaveBeenCalledWith([])
+    expect(target.expansionPlans.replace).toHaveBeenCalledWith([])
   })
 
   it('keeps importing legacy collection-only JSON backups', async () => {

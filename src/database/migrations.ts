@@ -1,4 +1,4 @@
-export const schemaVersion = 7
+export const schemaVersion = 8
 
 export const migrations = [
   `CREATE TABLE IF NOT EXISTS app_settings (

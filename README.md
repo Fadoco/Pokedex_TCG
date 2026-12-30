@@ -9,15 +9,18 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 - Gerenciador de catálogos offline em Configurações, com cartas e expansões por idioma e remoção seletiva sem apagar sua coleção pessoal.
 - Identificação pela foto com OCR local, melhoria de contraste e segunda tentativa para textos dispersos; revise o texto reconhecido antes de abrir o resultado.
 - Dashboard de colecionador e navegação inferior: Início, Catálogo, Coleção, Descobrir e Perfil.
-- Álbum com visualizações em grade grande, grade compacta, lista e álbum; pesquisa, filtros, ordenação e agrupamento por coleção, idioma ou categoria.
+- Álbum com visualizações em grade grande, grade compacta, lista e álbum; pesquisa, filtros, ordenação e agrupamento por coleção, idioma ou pasta/etiqueta personalizada.
+- O catálogo organiza as cartas em seções expansíveis por idioma, priorizando o idioma padrão escolhido em Configurações.
 - Dados de posse, categorias, favoritos, lista de desejos e checklist de faltantes por expansão/idioma, comparação de cartas, edição e remoção confirmada.
+- Filtros locais por tipo, raridade, expansão, acabamento e idioma, além de edição em lote e visão de somente duplicadas.
 - Estatísticas de conclusão por expansão e idioma, calculadas com as cartas do catálogo baixadas neste dispositivo.
+- Metas locais por expansão com ritmo semanal sugerido, construtor de decks de até 60 cartas da coleção/lista de desejos e páginas de álbum para impressão/PDF.
 - Marcação de cópias extras para troca e compartilhamento de uma lista sem preço pago, observações ou local de armazenamento.
 - Leitura em lote de até 20 imagens no scanner; cada resultado deve ser revisado antes de ser adicionado à coleção.
 - Perfil local com imagem, capa e controles de visibilidade.
 - Conta opcional Firebase com email verificado, convites aleatórios para amigos e gerenciamento de links revogáveis.
 - Sincronização da coleção com consentimento explícito; sem conta, a coleção continua local e offline.
-- Exportação CSV e backup completo local ZIP (coleção, alterações pendentes de sincronização, perfil, favoritos, lista de desejos, quantidades de troca, comparador, preferências e imagens), mantendo a importação dos backups JSON v1 da coleção.
+- Importação CSV aditiva, que preserva cartas existentes, exportação CSV e backup completo local ZIP (coleção, alterações pendentes de sincronização, perfil, favoritos, lista de desejos, quantidades de troca, comparador, decks, metas de expansão, preferências e imagens), mantendo a importação dos backups JSON v1 da coleção.
 - Preços e histórico observados de fontes identificadas; valores e moedas permanecem separados. O total investido é calculado com base nos valores informados pelo colecionador.
 - Compartilhamento por snapshot hospedado, com informações pessoais controladas pelas opções de visibilidade e validade de 30 dias.
 - Tema claro/escuro, imagens sob demanda e carregamento progressivo.
@@ -25,19 +28,21 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 ## Dados, privacidade e limitações
 
 - A coleção e o catálogo usam IndexedDB na web e SQLite em Android/iOS. Perfil, favoritos e preferências continuam locais por padrão; cada sincronização em nuvem exige ativação separada e consentimento explícito.
-- A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
+- A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, tipo, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
 - A sincronização pessoal também começa desligada e pode enviar perfil, favoritos e tema/idioma para documentos privados do Firestore. Fotos de perfil/capa e arquivos de imagens personalizadas ainda permanecem locais até configurar um provedor de armazenamento de arquivos; favoritos têm limite atual de 1.000 itens por conta.
-- Wishlist e quantidades marcadas para troca permanecem locais e não são sincronizadas entre dispositivos. Elas entram no backup ZIP completo v4; importar backups v2/v3 continua compatível.
+- Wishlist, quantidades marcadas para troca, decks e metas de expansão permanecem locais e não são sincronizados entre dispositivos. Eles entram no backup ZIP completo v5; importar backups v2/v3/v4 continua compatível.
 - A sincronização da coleção e a sincronização pessoal exigem consentimentos separados. Publique as regras do Firestore deste workspace antes de ativar a sincronização pessoal; desativar a sincronização não apaga automaticamente cópias da nuvem.
-- O backup ZIP guarda dados e imagens locais sem criptografia; mantenha o arquivo protegido. Restaurar o ZIP mescla a coleção existente e repõe perfil, favoritos, lista de desejos, quantidades de troca, comparador, preferências, fila pendente de sincronização e mídias. Os backups completos ZIP v2/v3 anteriores e os backups JSON v1 da coleção continuam aceitos.
+- O backup ZIP guarda dados e imagens locais sem criptografia; mantenha o arquivo protegido. Restaurar o ZIP permite selecionar componentes, valida todo o arquivo antes de qualquer gravação e mescla coleção, favoritos, lista de desejos, quantidades de troca, decks e metas de expansão. Backups completos ZIP v2/v3/v4 e backups JSON v1 da coleção continuam aceitos.
 - O histórico de preços fica como cache local e não entra no backup; ele pode precisar ser consultado novamente, conforme a disponibilidade da fonte.
 - A sincronização inicial mescla por carta usando a atualização mais recente; depois envia alterações em uma fila local e propaga exclusões por tombstones. O catálogo TCG nunca é enviado à conta.
 - A primeira sincronização completa cria revisões monotônicas por usuário e atualiza documentos antigos; nas próximas sessões, consulta só as revisões posteriores ao cursor local. Publique `firestore.rules` antes da nova versão: versões antigas do app não incluem a revisão e deixarão de gravar na nuvem até serem atualizadas.
 - Amigos são adicionados por código aleatório de convite e precisam aceitar o pedido; emails não são pesquisáveis.
 - Links de perfil usam snapshots no Firestore, expiram em 30 dias e podem ser revogados pelo dono. A revogação bloqueia novos acessos pelo link, mas não remove cópias que alguém já salvou.
 - A lista de trocas compartilha apenas cópias extras selecionadas e pode criar link revogável de 30 dias com conta confirmada; no site público sem conta, usa link direto público sem revogação. A tela de conta exibe a última sincronização neste dispositivo e a quantidade de alterações pendentes da coleção; falhas de conexão, sessão, regras/índices e limites do Firebase recebem orientações específicas. Perfil e preferências não têm fila local contável.
+- A importação CSV usa o formato exportado pelo CardDex, valida todas as linhas antes de gravar e adiciona somente cartas ainda ausentes; registros existentes são mantidos sem sobrescrita. A câmera/OCR e os lembretes são locais, sem envio das fotos a um servidor.
 - O agrupamento multilíngue é conservador para evitar unir cartas diferentes. A pesquisa considera os idiomas disponíveis localmente; sincronizar outros idiomas pode consumir rede e armazenamento.
-- O botão de sincronização do catálogo só aparece quando falta algum idioma ou há uma revisão nova. A verificação acontece ao abrir o catálogo e, enquanto ele está aberto, a cada seis horas. Usa HEAD/ETag quando disponível; no acesso web direto à TCGdex, o navegador só consegue comparar o tamanho da lista, então uma alteração de mesmo tamanho pode não ser detectada até uma nova sincronização manual.
+- A tela inicial avisa quando há novidades para baixar no catálogo e verifica a revisão ao abrir o app; o catálogo também verifica ao ser aberto e, enquanto permanece aberto, a cada seis horas. O botão de sincronização só aparece quando falta algum idioma ou há uma revisão nova. Usa HEAD/ETag quando disponível; no acesso web direto à TCGdex, o navegador só consegue comparar o tamanho da lista, então uma alteração de mesmo tamanho pode não ser detectada até uma nova sincronização manual.
+- Metas de expansão com prazo próximo ou vencido aparecem como lembretes locais na tela inicial. Não são notificações do sistema e não enviam dados para a nuvem.
 - Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
 - Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
 - Catálogo e coleção virtualizam os itens montados no DOM. A coleção busca páginas por cursor no armazenamento local, para no próximo bloco e agrega os totais sem montar todas as cartas na memória.
@@ -47,7 +52,7 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 
 ## Persistência e compatibilidade
 
-A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria e a versão 7 cria índices de consulta, preservando os registros existentes. O IndexedDB versão 10 adiciona índices de ordenação para a paginação por cursor, sem apagar os dados já armazenados.
+A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona categoria, a versão 7 cria índices de consulta e a versão 8 registra tipos de carta, preservando os registros existentes. O IndexedDB versão 10 adiciona índices de ordenação para a paginação por cursor, e a versão 11 adiciona um índice composto para consultas do catálogo por idioma; os campos novos são aditivos e não apagam os dados já armazenados.
 
 ## Desenvolvimento
 

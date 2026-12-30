@@ -12,6 +12,7 @@ export interface UserCollectionItem {
   setName?: string
   cardNumber: string
   rarity?: string
+  types?: string[]
   category?: string
   quantity: number
   condition: CardCondition
@@ -43,6 +44,12 @@ export interface CollectionSearchOptions {
   query?: string
   condition?: string
   language?: string
+  rarity?: string
+  type?: string
+  setName?: string
+  category?: string
+  finish?: string
+  duplicatesOnly?: boolean
   sort?: CollectionSortMode
   cursor?: CollectionSearchCursor
   pageSize: number
@@ -61,4 +68,9 @@ export interface CollectionSummary {
   duplicateQuantity: number
   investedByCurrency: Record<string, number>
   languages: string[]
+  rarities: string[]
+  categories: string[]
+  types: string[]
+  setNames: string[]
+  finishes: string[]
 }

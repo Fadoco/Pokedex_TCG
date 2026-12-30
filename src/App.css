@@ -156,6 +156,58 @@
   letter-spacing: 0.6px;
 }
 
+.catalog-language-toggle {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 54px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 14px;
+  padding: 10px 42px 10px 14px;
+  color: var(--carddex-text);
+  background: var(--carddex-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalog-language-toggle:hover,
+.catalog-language-toggle:focus-visible {
+  border-color: rgba(255, 70, 85, 0.55);
+  outline: none;
+}
+
+.catalog-language-toggle::after {
+  position: absolute;
+  top: 50%;
+  right: 17px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--carddex-muted);
+  border-bottom: 2px solid var(--carddex-muted);
+  content: "";
+  transform: translateY(-70%) rotate(45deg);
+  transition: transform 160ms ease;
+}
+
+.catalog-language-toggle.is-expanded::after {
+  transform: translateY(-25%) rotate(225deg);
+}
+
+.catalog-language-name {
+  font-size: 0.875rem;
+  font-weight: 800;
+}
+
+.catalog-language-count {
+  color: var(--carddex-muted);
+  font-size: 0.6875rem;
+  text-align: right;
+}
+
 .card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1223,6 +1275,23 @@
   accent-color: var(--carddex-accent);
 }
 
+.set-progress-plan {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--carddex-border);
+  padding-top: 8px;
+}
+
+.set-progress-plan ion-input {
+  max-width: 250px;
+}
+
+.set-progress-plan > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .wishlist-filters {
   display: grid;
   gap: 8px;
@@ -1443,6 +1512,73 @@
 
 .dashboard-section {
   margin: 24px 0;
+}
+
+.dashboard-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 12px 0;
+  border: 1px solid rgba(255, 70, 85, 0.28);
+  border-radius: 18px;
+  padding: 16px;
+  background: var(--carddex-accent-soft);
+}
+
+.dashboard-reminder > div {
+  min-width: 0;
+}
+
+.dashboard-reminder h2 {
+  margin: 5px 0;
+  font-size: 1.1rem;
+}
+
+.dashboard-reminder p,
+.dashboard-check-error {
+  margin: 4px 0 0;
+  color: var(--carddex-muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-check-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 2px;
+}
+
+.dashboard-insight-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.dashboard-insight-columns h3 {
+  margin: 0 0 4px;
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+}
+
+.dashboard-insight-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--carddex-border);
+  padding: 8px 0;
+  font-size: 0.75rem;
+}
+
+.dashboard-insight-row span {
+  overflow-wrap: anywhere;
+}
+
+.dashboard-insight-row strong {
+  color: var(--carddex-muted);
+  text-align: right;
 }
 
 .dashboard-section-heading {
@@ -2558,6 +2694,17 @@
   }
 }
 
+@media (max-width: 480px) {
+  .dashboard-reminder {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .dashboard-insight-columns {
+    gap: 10px;
+  }
+}
+
 @media (min-width: 1050px) {
   .album-grid--large {
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -3014,6 +3161,39 @@ ion-modal.android-update-modal::part(backdrop) {
   font-size: 0.75rem;
 }
 
+.collection-batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.collection-batch-toolbar > span {
+  color: var(--carddex-muted);
+  font-size: 0.8125rem;
+}
+
+.collection-filter-row ion-checkbox,
+.album-card-info ion-checkbox,
+.collection-editor ion-checkbox {
+  --size: 18px;
+  font-size: 0.75rem;
+}
+
+.collection-filter-row ion-checkbox {
+  grid-column: 1 / -1;
+  padding: 8px 10px;
+}
+
+.collection-editor ion-checkbox {
+  padding: 6px 0;
+}
+
+.album-card-info ion-checkbox {
+  margin: 2px 0;
+}
+
 .cloud-share-actions {
   display: flex;
   flex: 0 0 auto;
@@ -3211,5 +3391,282 @@ ion-modal.android-update-modal::part(backdrop) {
 
   .admin-price-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.print-album-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.print-album-heading h1 {
+  margin: 7px 0;
+}
+
+.print-album-heading p {
+  margin: 0;
+  color: var(--carddex-muted);
+}
+
+.print-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.print-album-card {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 12px;
+  padding: 8px;
+  background: var(--carddex-surface);
+}
+
+.print-album-art,
+.print-album-art-placeholder {
+  display: block;
+  width: 78px;
+  aspect-ratio: 5 / 7;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.print-album-art-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--carddex-raised);
+  color: var(--carddex-muted);
+  font-size: 0.6rem;
+  text-align: center;
+}
+
+.print-album-card > div:last-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.print-album-card > div:last-child span {
+  color: var(--carddex-muted);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body,
+  ion-content {
+    --background: #fff !important;
+    --color: #111 !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  ion-tab-bar,
+  ion-header,
+  .print-album-screen-only {
+    display: none !important;
+  }
+
+  .print-album-page,
+  .print-album-page ion-content,
+  .print-album-page .ion-page {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .print-album-heading {
+    margin-bottom: 8mm;
+  }
+
+  .print-album-heading p,
+  .print-album-card > div:last-child span {
+    color: #444 !important;
+  }
+
+  .print-album-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5mm;
+  }
+
+  .print-album-card {
+    break-inside: avoid;
+    border-color: #bbb;
+    background: #fff;
+    color: #111;
+  }
+
+  .print-album-art,
+  .print-album-art-placeholder {
+    width: 22mm;
+  }
+}
+
+.deck-builder-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 8px 0 16px;
+  padding: 16px;
+  border: 1px solid var(--carddex-border);
+  border-radius: 18px;
+  background: var(--carddex-surface);
+}
+
+.deck-builder-intro h1 {
+  margin: 6px 0;
+  font-size: 1.5rem;
+}
+
+.deck-builder-intro p {
+  max-width: 560px;
+  margin: 0;
+  color: var(--carddex-muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.deck-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deck-toolbar ion-select {
+  min-width: min(100%, 260px);
+  border: 1px solid var(--carddex-border);
+  border-radius: 11px;
+  padding: 6px 10px;
+  background: var(--carddex-surface);
+}
+
+.deck-count-card {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 15px;
+  padding: 14px;
+  background: var(--carddex-raised);
+}
+
+.deck-count-card > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.deck-count-card strong {
+  font-size: 1.4rem;
+}
+
+.deck-count-card span {
+  color: var(--carddex-muted);
+  font-size: 0.8rem;
+}
+
+.deck-count-card progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--carddex-accent);
+}
+
+.deck-section-title {
+  margin: 18px 0 8px;
+  font-size: 1rem;
+}
+
+.deck-card-list {
+  display: grid;
+  gap: 8px;
+}
+
+.deck-card-option {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 12px;
+  padding: 8px;
+  background: var(--carddex-surface);
+}
+
+.deck-card-option > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.deck-card-option > div span {
+  color: var(--carddex-muted);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.deck-card-art,
+.deck-card-art-placeholder {
+  display: block;
+  width: 54px;
+  aspect-ratio: 5 / 7;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.deck-card-art-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--carddex-raised);
+  color: var(--carddex-muted);
+  font-size: 0.55rem;
+}
+
+.deck-card-option ion-checkbox {
+  --size: 19px;
+}
+
+.deck-card-option .deck-quantity-input {
+  width: 70px;
+  min-height: 38px;
+  border: 1px solid var(--carddex-border);
+  border-radius: 8px;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .deck-builder-intro {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .deck-card-option {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+  }
+
+  .deck-card-art,
+  .deck-card-art-placeholder {
+    width: 48px;
+  }
+
+  .deck-card-option ion-button {
+    grid-column: 2 / -1;
+    justify-self: end;
   }
 }

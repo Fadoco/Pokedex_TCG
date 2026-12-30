@@ -31,21 +31,36 @@ function normalizeCard(card: CatalogCard): ComparisonCard {
   }
 }
 
+function addCards(cardsToAdd: CatalogCard[]) {
+  const cards = readCards()
+  const keys = new Set(cards.map((card) => `${card.source}:${card.language ?? 'en'}:${card.id}`))
+  const additions = cardsToAdd
+    .filter((card) => {
+      const key = `${card.source}:${card.language}:${card.id}`
+      if (keys.has(key)) return false
+      keys.add(key)
+      return true
+    })
+    .map(normalizeCard)
+  if (cards.length + additions.length > MAX_COMPARISON_CARDS) {
+    throw new Error(`O comparador aceita ate ${MAX_COMPARISON_CARDS} cartas`)
+  }
+  const combined = [...cards, ...additions]
+  if (additions.length > 0) localStorage.setItem(STORAGE_KEY, JSON.stringify(combined))
+  return combined
+}
+
 export const comparisonService = {
   list() {
     return readCards()
   },
 
   add(card: CatalogCard) {
-    const cards = readCards()
-    const key = `${card.source}:${card.language}:${card.id}`
-    if (cards.some((item) => `${item.source}:${item.language ?? 'en'}:${item.id}` === key)) return cards
-    if (cards.length >= MAX_COMPARISON_CARDS) {
-      throw new Error(`O comparador aceita ate ${MAX_COMPARISON_CARDS} cartas`)
-    }
-    cards.push(normalizeCard(card))
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cards))
-    return cards
+    return addCards([card])
+  },
+
+  addMany(cardsToAdd: CatalogCard[]) {
+    return addCards(cardsToAdd)
   },
 
   remove(source: CatalogCard['source'], id: string, language = 'en') {

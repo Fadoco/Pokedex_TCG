@@ -5,11 +5,13 @@ import {
   IonAccordion,
   IonAccordionGroup,
   IonButton,
+  IonCheckbox,
   IonContent,
   IonHeader,
   IonItem,
   IonLabel,
   IonList,
+  IonModal,
   IonPage,
   IonSelect,
   IonSelectOption,
@@ -25,7 +27,7 @@ import { catalogLanguages, type CatalogLanguage } from '../interfaces/catalogLan
 import { cardCatalogService } from '../services/api/cardCatalogService'
 import { collectionService } from '../services/collectionService'
 import { adminService } from '../services/firebase/adminService'
-import { fullBackupService } from '../services/fullBackupService'
+import { fullBackupService, type FullBackupRestoreOptions } from '../services/fullBackupService'
 import {
   checkForAndroidUpdate,
   downloadAndInstallAndroidUpdate,
@@ -53,7 +55,16 @@ export function SettingsPage() {
   const [pendingCatalogRemoval, setPendingCatalogRemoval] = useState<CatalogLanguage | null>(null)
   const [catalogStorageMessage, setCatalogStorageMessage] = useState<string | null>(null)
   const [catalogStorageError, setCatalogStorageError] = useState<string | null>(null)
+  const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null)
+  const [restoreOptions, setRestoreOptions] = useState<Required<FullBackupRestoreOptions>>({
+    collection: true,
+    profile: true,
+    personalData: true,
+    preferences: true,
+    images: true,
+  })
   const backupInput = useRef<HTMLInputElement>(null)
+  const csvInput = useRef<HTMLInputElement>(null)
   const queryClient = useQueryClient()
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
@@ -132,6 +143,23 @@ export function SettingsPage() {
     }
   }
 
+  const importCsvFile = async (file?: File) => {
+    if (!file) return
+    setDataMessage(null)
+    setDataError(null)
+    try {
+      if (!file.name.toLocaleLowerCase().endsWith('.csv')) throw new Error('Selecione um arquivo .csv exportado pelo CardDex')
+      if (file.size > 10 * 1024 * 1024) throw new Error('O arquivo CSV deve ter no máximo 10 MB')
+      const result = await collectionService.importCsv(await file.text())
+      await queryClient.invalidateQueries()
+      setDataMessage(`Importação concluída: ${result.added} adicionada(s); ${result.skippedExisting} já existia(m) e foi(ram) preservada(s).`)
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Falha ao importar CSV')
+    } finally {
+      if (csvInput.current) csvInput.current.value = ''
+    }
+  }
+
   const exportBackup = async () => {
     setDataMessage(null)
     setDataError(null)
@@ -144,19 +172,42 @@ export function SettingsPage() {
     }
   }
 
-  const restoreBackup = async (file?: File) => {
-    if (!file) return
+  const restoreBackup = async (file: File, options: FullBackupRestoreOptions) => {
     setDataMessage(null)
     setDataError(null)
     try {
-      const result = await fullBackupService.restore(file)
+      const result = await fullBackupService.restore(file, options)
       await queryClient.invalidateQueries()
       setDataMessage(result.fullBackup
-        ? `Backup completo restaurado: ${result.itemCount} carta(s). A coleção foi mesclada; perfil, favoritos, preferências e imagens foram atualizados.`
+        ? `Backup restaurado: ${result.itemCount} carta(s) da coleção. As seções selecionadas foram aplicadas e os dados pessoais foram mesclados.`
         : `${result.itemCount} carta(s) restaurada(s) do backup JSON antigo. Os registros existentes foram preservados.`)
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Falha ao restaurar backup')
     } finally {
+      if (backupInput.current) backupInput.current.value = ''
+    }
+  }
+
+  const selectBackupFile = async (file?: File) => {
+    if (!file) return
+    setDataMessage(null)
+    setDataError(null)
+    try {
+      const header = new Uint8Array(await file.slice(0, 2).arrayBuffer())
+      if (header[0] !== 0x50 || header[1] !== 0x4b) {
+        void restoreBackup(file, {})
+        return
+      }
+      setRestoreOptions({
+        collection: true,
+        profile: true,
+        personalData: true,
+        preferences: true,
+        images: true,
+      })
+      setPendingRestoreFile(file)
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Falha ao ler o arquivo de backup')
       if (backupInput.current) backupInput.current.value = ''
     }
   }
@@ -347,17 +398,26 @@ export function SettingsPage() {
               <IonLabel className="ion-text-wrap">Dados do aplicativo e backups</IonLabel>
             </IonItem>
             <div slot="content" className="settings-accordion-content">
-              <p className="source-note">O backup ZIP inclui coleção, perfil, favoritos, preferências e imagens locais. Backups JSON v1 continuam compatíveis e restauram apenas a coleção. Guarde o arquivo em local seguro; ele não é criptografado.</p>
+              <p className="source-note">O backup ZIP inclui coleção, perfil, dados pessoais de cartas, preferências e imagens locais. Ao restaurar, escolha as seções desejadas; todas vêm selecionadas por padrão. Backups JSON v1 continuam compatíveis e incluem apenas a coleção. Guarde o arquivo em local seguro; ele não é criptografado.</p>
+              <p className="source-note">A importação CSV adiciona cartas novas e preserva as cartas que já existem no dispositivo. Use o CSV exportado pelo CardDex.</p>
               <div className="settings-data-actions">
                 <IonButton fill="outline" onClick={() => void exportBackup()}>Criar backup</IonButton>
                 <IonButton fill="outline" onClick={() => backupInput.current?.click()}>Restaurar backup</IonButton>
                 <IonButton fill="outline" disabled={collectionQuery.isLoading || !collectionQuery.data?.length} onClick={() => void exportCsv()}>Exportar CSV</IonButton>
+                <IonButton fill="outline" onClick={() => csvInput.current?.click()}>Importar CSV</IonButton>
                 <input
                   ref={backupInput}
                   className="hidden-input"
                   type="file"
                   accept="application/zip,.zip,application/json,.json"
-                  onChange={(event) => void restoreBackup(event.currentTarget.files?.[0])}
+                  onChange={(event) => void selectBackupFile(event.currentTarget.files?.[0])}
+                />
+                <input
+                  ref={csvInput}
+                  className="hidden-input"
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={(event) => void importCsvFile(event.currentTarget.files?.[0])}
                 />
               </div>
               {collectionQuery.isError && <p className="form-error" role="alert">{collectionQuery.error.message}</p>}
@@ -395,6 +455,57 @@ export function SettingsPage() {
           ]}
           onDidDismiss={() => setPendingCatalogRemoval(null)}
         />
+        <IonModal
+          isOpen={pendingRestoreFile !== null}
+          onDidDismiss={() => {
+            setPendingRestoreFile(null)
+            if (backupInput.current) backupInput.current.value = ''
+          }}
+        >
+          <IonHeader><IonToolbar><IonTitle>Escolher o que restaurar</IonTitle></IonToolbar></IonHeader>
+          <IonContent className="ion-padding">
+            <p className="source-note">Selecione as seções para restaurar. O arquivo inteiro será validado antes de qualquer alteração.</p>
+            <IonList>
+              <IonItem>
+                <IonCheckbox checked={restoreOptions.collection} onIonChange={(event) => {
+                  setRestoreOptions((current) => ({ ...current, collection: event.detail.checked }))
+                }}>Coleção</IonCheckbox>
+              </IonItem>
+              <IonItem>
+                <IonCheckbox checked={restoreOptions.profile} onIonChange={(event) => {
+                  setRestoreOptions((current) => ({ ...current, profile: event.detail.checked }))
+                }}>Perfil</IonCheckbox>
+              </IonItem>
+              <IonItem>
+                <IonCheckbox checked={restoreOptions.personalData} onIonChange={(event) => {
+                  setRestoreOptions((current) => ({ ...current, personalData: event.detail.checked }))
+                }}>Favoritos, lista de desejos, trocas, comparações, decks e metas</IonCheckbox>
+              </IonItem>
+              <IonItem>
+                <IonCheckbox checked={restoreOptions.preferences} onIonChange={(event) => {
+                  setRestoreOptions((current) => ({ ...current, preferences: event.detail.checked }))
+                }}>Preferências</IonCheckbox>
+              </IonItem>
+              <IonItem>
+                <IonCheckbox checked={restoreOptions.images} onIonChange={(event) => {
+                  setRestoreOptions((current) => ({ ...current, images: event.detail.checked }))
+                }}>Imagens do perfil e das cartas</IonCheckbox>
+              </IonItem>
+            </IonList>
+            <div className="settings-data-actions">
+              <IonButton fill="outline" onClick={() => setPendingRestoreFile(null)}>Cancelar</IonButton>
+              <IonButton
+                onClick={() => {
+                  const file = pendingRestoreFile
+                  setPendingRestoreFile(null)
+                  if (file) void restoreBackup(file, restoreOptions)
+                }}
+              >
+                Restaurar selecionados
+              </IonButton>
+            </div>
+          </IonContent>
+        </IonModal>
       </IonContent>
     </IonPage>
   )

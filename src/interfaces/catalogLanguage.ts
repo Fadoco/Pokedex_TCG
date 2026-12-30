@@ -15,6 +15,13 @@ export const catalogLanguages = [
 
 export type CatalogLanguage = (typeof catalogLanguages)[number]['code']
 
+export function catalogLanguagesInPreferenceOrder(preferredLanguage: CatalogLanguage) {
+  return [
+    ...catalogLanguages.filter(({ code }) => code === preferredLanguage),
+    ...catalogLanguages.filter(({ code }) => code !== preferredLanguage),
+  ]
+}
+
 export function isCatalogLanguage(value: string): value is CatalogLanguage {
   return catalogLanguages.some((language) => language.code === value)
 }

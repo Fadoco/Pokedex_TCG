@@ -64,6 +64,11 @@ function isCollectionItem(value: unknown): value is UserCollectionItem {
     && typeof value.cardNumber === 'string'
     && Number.isInteger(value.quantity)
     && Number(value.quantity) > 0
+    && (value.types === undefined || (
+      Array.isArray(value.types)
+      && value.types.length <= 8
+      && value.types.every((type) => typeof type === 'string' && type.length <= 32)
+    ))
     && ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'].includes(String(value.condition))
     && typeof value.finish === 'string'
     && typeof value.updatedAt === 'string'

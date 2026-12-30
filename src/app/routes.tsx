@@ -7,6 +7,8 @@ import { albumsOutline, compassOutline, homeOutline, personOutline, searchOutlin
 const HomePage = lazy(() => import('../pages/HomePage').then((module) => ({ default: module.HomePage })))
 const CatalogPage = lazy(() => import('../pages/CatalogPage').then((module) => ({ default: module.CatalogPage })))
 const CollectionPage = lazy(() => import('../pages/CollectionPage').then((module) => ({ default: module.CollectionPage })))
+const PrintAlbumPage = lazy(() => import('../pages/PrintAlbumPage').then((module) => ({ default: module.PrintAlbumPage })))
+const DeckBuilderPage = lazy(() => import('../pages/DeckBuilderPage').then((module) => ({ default: module.DeckBuilderPage })))
 const FavoritesPage = lazy(() => import('../pages/FavoritesPage').then((module) => ({ default: module.FavoritesPage })))
 const WishlistPage = lazy(() => import('../pages/WishlistPage').then((module) => ({ default: module.WishlistPage })))
 const SettingsPage = lazy(() => import('../pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
@@ -52,6 +54,8 @@ export function AppRoutes() {
           <Route path="/compare" element={lazyElement(<ComparePage />)} />
           <Route path="/scan" element={lazyElement(<ScannerPage />)} />
           <Route path="/collection" element={lazyElement(<CollectionPage />)} />
+          <Route path="/collection/print" element={lazyElement(<PrintAlbumPage />)} />
+          <Route path="/decks" element={lazyElement(<DeckBuilderPage />)} />
           <Route path="/favorites" element={lazyElement(<FavoritesPage />)} />
           <Route path="/wishlist" element={lazyElement(<WishlistPage />)} />
           <Route path="/settings" element={lazyElement(<SettingsPage />)} />
