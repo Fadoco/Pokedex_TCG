@@ -39,6 +39,14 @@ export function CatalogPage() {
     queryKey: ['cards', 'local-count', 'all'],
     queryFn: () => cardCatalogService.countLocalCards('all'),
   })
+  const updatesQuery = useQuery({
+    queryKey: ['cards', 'catalog-updates'],
+    queryFn: () => cardCatalogService.hasCatalogUpdates(),
+    staleTime: 6 * 60 * 60 * 1000,
+    refetchInterval: 6 * 60 * 60 * 1000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  })
 
   const searchQuery = useInfiniteQuery({
     queryKey: ['cards', 'catalog', 'all', query],
@@ -59,11 +67,15 @@ export function CatalogPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['cards', 'catalog', 'all'] }),
         queryClient.invalidateQueries({ queryKey: ['cards', 'local-count', 'all'] }),
+        queryClient.invalidateQueries({ queryKey: ['cards', 'catalog-updates'] }),
       ])
     },
     onError: async () => {
       setSyncProgress(null)
-      await queryClient.invalidateQueries({ queryKey: ['cards', 'local-count', 'all'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['cards', 'local-count', 'all'] }),
+        queryClient.invalidateQueries({ queryKey: ['cards', 'catalog-updates'] }),
+      ])
     },
   })
 
@@ -87,6 +99,7 @@ export function CatalogPage() {
   const overallProgress = syncProgress
     ? Math.min((syncProgress.index + (syncProgress.total ? syncProgress.processed / syncProgress.total : 0)) / catalogLanguages.length, 1)
     : 0
+  const showSyncButton = countQuery.data === 0 || updatesQuery.data === true
 
   return (
     <IonPage>
@@ -110,13 +123,26 @@ export function CatalogPage() {
                 : 'Pesquise online ou baixe os idiomas para reuni-los em uma busca'}
             </span>
           </div>
-          <IonButton
-            size="small"
-            disabled={syncMutation.isPending}
-            onClick={() => syncMutation.mutate()}
-          >
-            {syncMutation.isPending ? 'Sincronizando...' : 'Baixar 12 idiomas'}
-          </IonButton>
+          {showSyncButton && (
+            <IonButton
+              size="small"
+              disabled={syncMutation.isPending}
+              onClick={() => syncMutation.mutate()}
+            >
+              {syncMutation.isPending
+                ? 'Sincronizando...'
+                : countQuery.data === 0 ? 'Baixar 12 idiomas' : 'Baixar novidades'}
+            </IonButton>
+          )}
+          {countQuery.data !== 0 && updatesQuery.isSuccess && !updatesQuery.data && (
+            <span className="catalog-sync-current" role="status">Catálogo atualizado</span>
+          )}
+          {updatesQuery.isError && (
+            <div className="catalog-sync-check-error" role="status">
+              <span>Não foi possível verificar se há novidades.</span>
+              <IonButton fill="clear" size="small" onClick={() => void updatesQuery.refetch()}>Tentar novamente</IonButton>
+            </div>
+          )}
           {syncProgress && (
             <div className="sync-progress">
               <IonProgressBar value={overallProgress} />
@@ -128,7 +154,7 @@ export function CatalogPage() {
           {syncMutation.isError && <p className="form-error">{syncMutation.error.message}</p>}
         </section>
         <p className="source-note">
-          A busca reúne idiomas já baixados. Cada atualização baixa a lista completa da TCGdex, mas só grava cartas novas ou alteradas; sincronizar 12 idiomas pode usar bastante rede e armazenamento.
+          A busca reúne idiomas já baixados. A verificação consulta apenas metadados; a lista completa de um idioma é baixada somente quando você sincroniza.
         </p>
 
         {searchQuery.isLoading ? (

@@ -7,10 +7,18 @@ export interface CardApiAdapter {
   getCard(id: string, language?: CatalogLanguage): Promise<CatalogCard | null>
   listAllCards?(language?: CatalogLanguage): Promise<CatalogCard[]>
   syncCatalog?(language: CatalogLanguage, etag?: string): Promise<CatalogSyncResult>
+  getCatalogRevision?(language: CatalogLanguage, etag?: string): Promise<CatalogRevision>
 }
 
 export interface CatalogSyncResult {
   cards: CatalogCard[]
   etag?: string
+  contentLength?: string
+  notModified: boolean
+}
+
+export interface CatalogRevision {
+  etag?: string
+  contentLength?: string
   notModified: boolean
 }

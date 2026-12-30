@@ -22,6 +22,7 @@ import { AccountCloudPanel } from '../components/AccountCloudPanel'
 import { catalogLanguages } from '../interfaces/catalogLanguage'
 import { collectionService } from '../services/collectionService'
 import { adminService } from '../services/firebase/adminService'
+import { fullBackupService } from '../services/fullBackupService'
 import {
   checkForAndroidUpdate,
   openAndroidUpdateDownload,
@@ -65,6 +66,15 @@ export function SettingsPage() {
 
   const downloadFile = (name: string, content: string, type: string) => {
     const url = URL.createObjectURL(new Blob([content], { type }))
+    downloadUrl(name, url)
+  }
+
+  const downloadBlob = (name: string, blob: Blob) => {
+    const url = URL.createObjectURL(blob)
+    downloadUrl(name, url)
+  }
+
+  const downloadUrl = (name: string, url: string) => {
     const link = document.createElement('a')
     link.href = url
     link.download = name
@@ -89,9 +99,9 @@ export function SettingsPage() {
     setDataMessage(null)
     setDataError(null)
     try {
-      const backup = await collectionService.createBackup()
-      downloadFile('carddex-backup.json', JSON.stringify(backup, null, 2), 'application/json;charset=utf-8')
-      setDataMessage('Backup da coleção exportado.')
+      const backup = await fullBackupService.export()
+      downloadBlob('carddex-backup.zip', backup)
+      setDataMessage('Backup completo exportado. Guarde o arquivo em um local seguro.')
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Falha ao criar backup')
     }
@@ -102,10 +112,11 @@ export function SettingsPage() {
     setDataMessage(null)
     setDataError(null)
     try {
-      if (file.size > 10 * 1024 * 1024) throw new Error('O arquivo de backup deve ter no máximo 10 MB')
-      const importedCount = await collectionService.restoreBackup(JSON.parse(await file.text()) as unknown)
-      await queryClient.invalidateQueries({ queryKey: ['user-collection'] })
-      setDataMessage(`${importedCount} carta(s) restaurada(s). Os registros existentes foram preservados.`)
+      const result = await fullBackupService.restore(file)
+      await queryClient.invalidateQueries()
+      setDataMessage(result.fullBackup
+        ? `Backup completo restaurado: ${result.itemCount} carta(s). A coleção foi mesclada; perfil, favoritos, preferências e imagens foram atualizados.`
+        : `${result.itemCount} carta(s) restaurada(s) do backup JSON antigo. Os registros existentes foram preservados.`)
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Falha ao restaurar backup')
     } finally {
@@ -220,7 +231,7 @@ export function SettingsPage() {
               <IonLabel className="ion-text-wrap">Dados do aplicativo e backups</IonLabel>
             </IonItem>
             <div slot="content" className="settings-accordion-content">
-              <p className="source-note">Os backups JSON v1 continuam compatíveis. Restaurar mescla os registros e preserva os existentes; imagens personalizadas permanecem neste dispositivo.</p>
+              <p className="source-note">O backup ZIP inclui coleção, perfil, favoritos, preferências e imagens locais. Backups JSON v1 continuam compatíveis e restauram apenas a coleção. Guarde o arquivo em local seguro; ele não é criptografado.</p>
               <div className="settings-data-actions">
                 <IonButton fill="outline" onClick={() => void exportBackup()}>Criar backup</IonButton>
                 <IonButton fill="outline" onClick={() => backupInput.current?.click()}>Restaurar backup</IonButton>
@@ -229,7 +240,7 @@ export function SettingsPage() {
                   ref={backupInput}
                   className="hidden-input"
                   type="file"
-                  accept="application/json,.json"
+                  accept="application/zip,.zip,application/json,.json"
                   onChange={(event) => void restoreBackup(event.currentTarget.files?.[0])}
                 />
               </div>

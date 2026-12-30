@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
 import type { CatalogLanguage } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter, CatalogSyncResult } from './types'
@@ -117,6 +117,45 @@ export class TcgDexAdapter implements CardApiAdapter {
     return {
       cards: cards.map((card) => this.normalizeBriefCard(card, language)),
       etag: response.headers.get('ETag') ?? undefined,
+      contentLength: response.headers.get('Content-Length') ?? undefined,
+      notModified: false,
+    }
+  }
+
+  async getCatalogRevision(language: CatalogLanguage, etag?: string) {
+    const headers = new Headers()
+    if (etag && (Capacitor.isNativePlatform() || (import.meta.env.PROD && !usesDirectWebCatalogApi()))) {
+      headers.set('If-None-Match', etag)
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      const response = await CapacitorHttp.request({
+        url: `${BASE_URL}/${language}/cards`,
+        method: 'HEAD',
+        headers: Object.fromEntries(headers),
+      })
+      if (response.status === 304) return { etag, notModified: true }
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`TCGdex respondeu com status ${response.status} ao verificar ${language}`)
+      }
+      const responseHeaders = new Headers(response.headers)
+      return {
+        etag: responseHeaders.get('ETag') ?? undefined,
+        contentLength: responseHeaders.get('Content-Length') ?? undefined,
+        notModified: false,
+      }
+    }
+
+    const response = await fetch(catalogUrl(language), {
+      method: 'HEAD',
+      headers,
+      cache: 'no-store',
+    })
+    if (response.status === 304) return { etag: response.headers.get('ETag') ?? etag, notModified: true }
+    if (!response.ok) throw new Error(`TCGdex respondeu com status ${response.status} ao verificar ${language}`)
+    return {
+      etag: response.headers.get('ETag') ?? undefined,
+      contentLength: response.headers.get('Content-Length') ?? undefined,
       notModified: false,
     }
   }

@@ -1,4 +1,10 @@
-import type { CollectionSyncChange, UserCollectionItem } from '../interfaces/collection'
+import type {
+  CollectionSearchOptions,
+  CollectionSearchResult,
+  CollectionSummary,
+  CollectionSyncChange,
+  UserCollectionItem,
+} from '../interfaces/collection'
 import type { CatalogCard } from '../interfaces/card'
 import { databaseService } from '../database/databaseService'
 
@@ -13,6 +19,8 @@ interface CollectionBackup {
 
 interface CollectionStorage {
   listCollectionItems(): Promise<UserCollectionItem[]>
+  searchCollectionItems?(options: CollectionSearchOptions): Promise<CollectionSearchResult>
+  getCollectionSummary?(): Promise<CollectionSummary>
   upsertCollectionItems(items: UserCollectionItem[]): Promise<void>
   removeCollectionItem(key: string): Promise<void>
   queueCollectionSyncChanges?(changes: CollectionSyncChange[]): Promise<void>
@@ -52,6 +60,31 @@ function normalizeItem(value: unknown): UserCollectionItem {
     quantity: Number(entry.quantity),
     updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date(0).toISOString(),
   } as UserCollectionItem
+}
+
+function normalizeSyncChanges(value: unknown): CollectionSyncChange[] {
+  if (!Array.isArray(value)) throw new Error('A fila de sincronizacao do backup esta invalida')
+  return value.map((entry) => {
+    if (typeof entry !== 'object' || entry === null) {
+      throw new Error('A fila de sincronizacao do backup contem uma alteracao invalida')
+    }
+    const change = entry as Partial<CollectionSyncChange>
+    if (typeof change.key !== 'string'
+      || typeof change.updatedAt !== 'string'
+      || !Number.isFinite(Date.parse(change.updatedAt))
+      || typeof change.deleted !== 'boolean') {
+      throw new Error('A fila de sincronizacao do backup contem uma alteracao invalida')
+    }
+    if (change.deleted) {
+      if (change.item !== undefined) throw new Error('Uma remocao pendente nao pode conter uma carta')
+      return { key: change.key, updatedAt: change.updatedAt, deleted: true }
+    }
+    const item = normalizeItem(change.item)
+    if (item.key !== change.key || item.updatedAt !== change.updatedAt) {
+      throw new Error('A alteracao pendente nao corresponde a carta do backup')
+    }
+    return { key: change.key, updatedAt: change.updatedAt, deleted: false, item }
+  })
 }
 
 export class CollectionService {
@@ -100,6 +133,55 @@ export class CollectionService {
     return (await this.storage.listCollectionItems()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
+  async search(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
+    await this.ensureLegacyMigration()
+    if (this.storage.searchCollectionItems) return this.storage.searchCollectionItems(options)
+
+    const normalizedQuery = (options.query ?? '').trim().toLocaleLowerCase()
+    const matches = (await this.storage.listCollectionItems())
+      .filter((item) => options.condition === undefined || options.condition === 'all' || item.condition === options.condition)
+      .filter((item) => options.language === undefined || options.language === 'all' || (item.language ?? 'en') === options.language)
+      .filter((item) => !normalizedQuery || [
+        item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
+      ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery)))
+      .sort((left, right) => {
+        if (options.sort === 'name') return left.name.localeCompare(right.name)
+        if (options.sort === 'rarity') return (left.rarity ?? '').localeCompare(right.rarity ?? '')
+        if (options.sort === 'quantity') return right.quantity - left.quantity
+        return right.updatedAt.localeCompare(left.updatedAt)
+      })
+    const start = (options.page - 1) * options.pageSize
+    const items = matches.slice(start, start + options.pageSize)
+    return {
+      items,
+      page: options.page,
+      pageSize: options.pageSize,
+      totalCount: matches.length,
+      hasMore: start + items.length < matches.length,
+    }
+  }
+
+  async getSummary(): Promise<CollectionSummary> {
+    await this.ensureLegacyMigration()
+    if (this.storage.getCollectionSummary) return this.storage.getCollectionSummary()
+
+    const items = await this.storage.listCollectionItems()
+    const investedByCurrency: Record<string, number> = {}
+    for (const item of items) {
+      if (item.purchasePrice !== undefined && item.purchaseCurrency) {
+        investedByCurrency[item.purchaseCurrency] =
+          (investedByCurrency[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
+      }
+    }
+    return {
+      uniqueCount: items.length,
+      totalQuantity: items.reduce((total, item) => total + item.quantity, 0),
+      duplicateQuantity: items.reduce((total, item) => total + Math.max(item.quantity - 1, 0), 0),
+      investedByCurrency,
+      languages: [...new Set(items.map((item) => item.language ?? 'en'))].sort(),
+    }
+  }
+
   async upsert(item: Omit<UserCollectionItem, 'key' | 'updatedAt'>): Promise<UserCollectionItem> {
     await this.ensureLegacyMigration()
     if (!Number.isInteger(item.quantity) || item.quantity < 1) {
@@ -144,6 +226,18 @@ export class CollectionService {
   async listSyncChanges(): Promise<CollectionSyncChange[]> {
     if (!this.storage.listCollectionSyncChanges) return []
     return this.storage.listCollectionSyncChanges()
+  }
+
+  validateSyncChanges(value: unknown): CollectionSyncChange[] {
+    return normalizeSyncChanges(value)
+  }
+
+  async restoreSyncChanges(value: unknown): Promise<void> {
+    const changes = normalizeSyncChanges(value)
+    if (changes.length > 0 && !this.storage.queueCollectionSyncChanges) {
+      throw new Error('Este armazenamento nao permite restaurar a fila de sincronizacao')
+    }
+    await this.storage.queueCollectionSyncChanges?.(changes)
   }
 
   getKey(source: CatalogCard['source'], id: string, language = 'en') {

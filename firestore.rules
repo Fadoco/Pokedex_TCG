@@ -74,15 +74,37 @@ service cloud.firestore {
         && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
 
+    match /users/{uid}/collectionMeta/{metaId} {
+      allow read: if owns(uid);
+      allow create: if owns(uid)
+        && metaId == 'sync'
+        && request.resource.data.keys().hasOnly(['ownerId', 'revision'])
+        && request.resource.data.ownerId == uid
+        && request.resource.data.revision is int
+        && request.resource.data.revision == 0;
+      allow update: if owns(uid)
+        && metaId == 'sync'
+        && request.resource.data.keys().hasOnly(['ownerId', 'revision'])
+        && request.resource.data.ownerId == uid
+        && request.resource.data.revision is int
+        && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if false;
+    }
+
     match /users/{uid}/collection/{itemKey} {
       allow read: if owns(uid);
       allow create, update: if owns(uid)
-        && request.resource.data.keys().hasOnly(['ownerId', 'key', 'updatedAt', 'deleted', 'item'])
+        && request.resource.data.keys().hasOnly(['ownerId', 'key', 'updatedAt', 'deleted', 'item', 'revision'])
+        && request.resource.data.keys().hasAll(['ownerId', 'key', 'updatedAt', 'deleted', 'revision'])
         && request.resource.data.ownerId == uid
         && request.resource.data.key is string
         && request.resource.data.key.size() <= 300
         && request.resource.data.updatedAt is string
         && request.resource.data.deleted is bool
+        && request.resource.data.revision is int
+        && request.resource.data.revision > 0
+        && getAfter(/databases/$(database)/documents/users/$(uid)/collectionMeta/sync).data.revision
+          == request.resource.data.revision
         && (request.resource.data.deleted == true
           || (request.resource.data.item is map
             && request.resource.data.item.keys().hasOnly([

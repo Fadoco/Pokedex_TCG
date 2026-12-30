@@ -52,6 +52,39 @@ beforeEach(() => {
 afterEach(() => storage.clear())
 
 describe('CollectionService', () => {
+  it('paginates filtered collection results without returning the full collection', async () => {
+    await service.upsert({ ...item, cardId: 'card-1', name: 'Pikachu', quantity: 1 })
+    await service.upsert({ ...item, cardId: 'card-2', name: 'Raichu', quantity: 3 })
+    await service.upsert({ ...item, cardId: 'card-3', name: 'Bulbasaur', quantity: 2 })
+
+    const firstPage = await service.search({
+      query: 'a',
+      condition: 'all',
+      language: 'all',
+      sort: 'name',
+      page: 1,
+      pageSize: 1,
+    })
+
+    expect(firstPage.items).toHaveLength(1)
+    expect(firstPage.totalCount).toBe(3)
+    expect(firstPage.hasMore).toBe(true)
+    expect(firstPage.items[0].name).toBe('Bulbasaur')
+  })
+
+  it('returns collection totals and languages from the complete local collection', async () => {
+    await service.upsert({ ...item, quantity: 2, language: 'en', purchasePrice: 10, purchaseCurrency: 'BRL' })
+    await service.upsert({ ...item, cardId: 'pt-card', language: 'pt', quantity: 3, purchasePrice: 5, purchaseCurrency: 'USD' })
+
+    expect(await service.getSummary()).toEqual({
+      uniqueCount: 2,
+      totalQuantity: 5,
+      duplicateQuantity: 3,
+      investedByCurrency: { BRL: 20, USD: 15 },
+      languages: ['en', 'pt'],
+    })
+  })
+
   it('saves and updates a card by source, language, and original ID', async () => {
     await service.upsert(item)
     await service.upsert({ ...item, quantity: 4 })
@@ -129,6 +162,20 @@ describe('CollectionService', () => {
 
   it('rejects a backup with an unsupported version', async () => {
     await expect(service.restoreBackup({ version: 99, items: [] })).rejects.toThrow('nao suportado')
+  })
+
+  it('validates and restores pending deletions from a complete backup', async () => {
+    const change: CollectionSyncChange = {
+      key: 'tcgdex:en:basep-1',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      deleted: true,
+    }
+
+    expect(service.validateSyncChanges([change])).toEqual([change])
+    await service.restoreSyncChanges([change])
+
+    expect(syncChanges.get(change.key)).toEqual(change)
+    expect(() => service.validateSyncChanges([{ ...change, item }])).toThrow('nao pode conter')
   })
 
   it('migrates existing localStorage records before removing the legacy copy', async () => {

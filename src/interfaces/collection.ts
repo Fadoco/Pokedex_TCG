@@ -30,3 +30,30 @@ export interface CollectionSyncChange {
   deleted: boolean
   item?: UserCollectionItem
 }
+
+export type CollectionSortMode = 'recent' | 'name' | 'rarity' | 'quantity'
+
+export interface CollectionSearchOptions {
+  query?: string
+  condition?: string
+  language?: string
+  sort?: CollectionSortMode
+  page: number
+  pageSize: number
+}
+
+export interface CollectionSearchResult {
+  items: UserCollectionItem[]
+  page: number
+  pageSize: number
+  totalCount: number
+  hasMore: boolean
+}
+
+export interface CollectionSummary {
+  uniqueCount: number
+  totalQuantity: number
+  duplicateQuantity: number
+  investedByCurrency: Record<string, number>
+  languages: string[]
+}

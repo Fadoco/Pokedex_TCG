@@ -6,13 +6,14 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 
 - Catálogo TCGdex multilíngue; impressões são agrupadas somente quando a fonte e o identificador original coincidem exatamente.
 - Pesquisa no catálogo local sincronizado e busca online; os idiomas são baixados sob demanda.
+- Identificação pela foto com OCR local, melhoria de contraste e segunda tentativa para textos dispersos; revise o texto reconhecido antes de abrir o resultado.
 - Dashboard de colecionador e navegação inferior: Início, Catálogo, Coleção, Descobrir e Perfil.
 - Álbum com visualizações em grade grande, grade compacta, lista e álbum; pesquisa, filtros, ordenação e agrupamento por coleção, idioma ou categoria.
 - Dados de posse, categorias, favoritos, comparação de cartas, edição e remoção confirmada.
 - Perfil local com imagem, capa e controles de visibilidade.
 - Conta opcional Firebase com email verificado, convites aleatórios para amigos e gerenciamento de links revogáveis.
 - Sincronização da coleção com consentimento explícito; sem conta, a coleção continua local e offline.
-- Exportação CSV e backup/restauração JSON compatível com backups da versão anterior.
+- Exportação CSV e backup completo local ZIP (coleção, alterações pendentes de sincronização, perfil, favoritos, comparador, preferências e imagens), mantendo a importação dos backups JSON v1 da coleção.
 - Preços e histórico observados de fontes identificadas; valores e moedas permanecem separados. O total investido é calculado com base nos valores informados pelo colecionador.
 - Compartilhamento por snapshot hospedado, com informações pessoais controladas pelas opções de visibilidade e validade de 30 dias.
 - Tema claro/escuro, imagens sob demanda e carregamento progressivo.
@@ -23,25 +24,30 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 - A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
 - A sincronização pessoal também começa desligada e pode enviar perfil, favoritos e tema/idioma para documentos privados do Firestore. Fotos de perfil/capa e arquivos de imagens personalizadas ainda permanecem locais até configurar um provedor de armazenamento de arquivos; favoritos têm limite atual de 1.000 itens por conta.
 - A sincronização da coleção e a sincronização pessoal exigem consentimentos separados. Publique as regras do Firestore deste workspace antes de ativar a sincronização pessoal; desativar a sincronização não apaga automaticamente cópias da nuvem.
+- O backup ZIP guarda dados e imagens locais sem criptografia; mantenha o arquivo protegido. Restaurar o ZIP mescla a coleção existente e repõe perfil, favoritos, comparador, preferências, fila pendente de sincronização e mídias. Os backups completos ZIP v2 anteriores e os backups JSON v1 da coleção continuam aceitos.
+- O histórico de preços fica como cache local e não entra no backup; ele pode precisar ser consultado novamente, conforme a disponibilidade da fonte.
 - A sincronização inicial mescla por carta usando a atualização mais recente; depois envia alterações em uma fila local e propaga exclusões por tombstones. O catálogo TCG nunca é enviado à conta.
+- A primeira sincronização completa cria revisões monotônicas por usuário e atualiza documentos antigos; nas próximas sessões, consulta só as revisões posteriores ao cursor local. Publique `firestore.rules` antes da nova versão: versões antigas do app não incluem a revisão e deixarão de gravar na nuvem até serem atualizadas.
 - Amigos são adicionados por código aleatório de convite e precisam aceitar o pedido; emails não são pesquisáveis.
 - Links de perfil usam snapshots no Firestore, expiram em 30 dias e podem ser revogados pelo dono. A revogação bloqueia novos acessos pelo link, mas não remove cópias que alguém já salvou.
 - O agrupamento multilíngue é conservador para evitar unir cartas diferentes. A pesquisa considera os idiomas disponíveis localmente; sincronizar outros idiomas pode consumir rede e armazenamento.
+- O botão de sincronização do catálogo só aparece quando falta algum idioma ou há uma revisão nova. A verificação acontece ao abrir o catálogo e, enquanto ele está aberto, a cada seis horas. Usa HEAD/ETag quando disponível; no acesso web direto à TCGdex, o navegador só consegue comparar o tamanho da lista, então uma alteração de mesmo tamanho pode não ser detectada até uma nova sincronização manual.
 - Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
 - Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
 - Catálogo e coleção virtualizam os itens montados no DOM; a coleção ainda carrega e filtra seus registros locais em memória.
-- A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha o ETag da TCGdex e permite respostas `304` quando o catálogo não mudou; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. No desenvolvimento local e nos apps nativos, o app acessa a TCGdex diretamente; o proxy Pages não existe na origem local `https://localhost` do Capacitor.
+- A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha ETags para verificações HEAD e sincronizações condicionais; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. Nos apps nativos, HEAD usa a ponte HTTP do Capacitor. No desenvolvimento web direto, o CORS da TCGdex não expõe o ETag.
+- O OCR usa o modelo inglês do Tesseract.js carregado na primeira leitura e precisa de rede para essa primeira carga. A foto é processada no dispositivo; nomes em alfabetos não latinos podem exigir digitação ou seleção manual.
 - Imagens ausentes na fonte podem ser substituídas pelo usuário no dispositivo.
 
 ## Persistência e compatibilidade
 
-A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada.
+A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria preservando os registros existentes.
 
 ## Desenvolvimento
 
 Requisitos: Node.js compatível com as versões declaradas pelo Vite e npm.
 
-O build de produção mantém as páginas sob demanda e usa a divisão padrão do Vite/Rolldown. O agrupamento manual anterior de dependências causava erro de inicialização no Android; com a divisão padrão, o chunk inicial ainda ultrapassa 1,5 MB antes do gzip e precisa de otimização segura.
+O build de produção mantém as páginas sob demanda e usa a divisão padrão do Vite/Rolldown. A análise do source map atribuiu cerca de 1,11 MB minificados do chunk inicial aos módulos de componentes do `@ionic/core`, contra cerca de 206 KB do React DOM e 37 KB do código próprio do app; Firebase fica em outro chunk de cerca de 601 KB. O `@ionic/react` atual fornece os wrappers por um único entry point que importa muitos componentes. O agrupamento manual anterior de dependências causava erro de inicialização no Android e apenas mover esses bytes não reduz o carregamento inicial. Uma redução real exige validar uma forma suportada de carregar os componentes Ionic necessários sem quebrar React/Ionic/Capacitor; não aumente o limite de aviso para mascarar o tamanho.
 
 ```bash
 npm install
@@ -68,7 +74,7 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 
   Cole o conteúdo copiado no segredo `CARDDEX_ANDROID_KEYSTORE_BASE64` e guarde as senhas e o alias nos outros segredos. Todas as versões Android devem continuar assinadas por essa mesma chave.
 - Configure também as variáveis de Actions `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` e `VITE_FIREBASE_APP_ID` com os valores públicos do app Firebase. Sem elas, o workflow falha sem publicar um APK incompleto.
-- A primeira versão oficial começa com código `1001`. A instalação de desenvolvimento atual usa outra assinatura e não pode ser atualizada por cima: faça backup JSON da coleção em Configurações antes da migração, desinstale a build de teste e instale o primeiro APK oficial. O backup atual não inclui perfil, favoritos, foto ou capa; esses dados locais precisarão ser refeitos. As versões oficiais seguintes serão atualizáveis pelo fluxo do app.
+- A primeira versão oficial começa com código `1001`. A instalação de desenvolvimento atual usa outra assinatura e não pode ser atualizada por cima: exporte o backup completo ZIP em Configurações, desinstale a build de teste e instale o primeiro APK oficial; depois restaure o ZIP. As versões oficiais seguintes serão atualizáveis pelo fluxo do app.
 - Esse canal direto é para Android. No iOS, as atualizações devem ser distribuídas pela App Store.
 
 ### Firebase e Cloudflare Pages

@@ -2,6 +2,8 @@ import type { CollectorProfile } from '../interfaces/collector'
 import { defaultCollectorProfile } from '../interfaces/collector'
 
 const STORAGE_KEY = 'carddex:collector-profile:v1'
+const CLEARED_FIELDS_KEY = 'carddex:collector-profile-cleared:v1'
+export type CollectorProfileField = 'name' | 'nickname' | 'bio' | 'favoritePokemon' | 'startedAt' | 'favoriteCard'
 
 function notifyProfileChanged() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:collector-profile-changed'))
@@ -57,7 +59,33 @@ export const collectorProfileService = {
     }
   },
 
-  save(profile: CollectorProfile): CollectorProfile {
+  getClearedProfileFields(): CollectorProfileField[] {
+    const raw = localStorage.getItem(CLEARED_FIELDS_KEY)
+    if (!raw) return []
+    const value: unknown = JSON.parse(raw)
+    const fields = new Set<CollectorProfileField>([
+      'name',
+      'nickname',
+      'bio',
+      'favoritePokemon',
+      'startedAt',
+      'favoriteCard',
+    ])
+    if (!Array.isArray(value)
+      || !value.every((field) => typeof field === 'string' && fields.has(field as CollectorProfileField))) {
+      throw new Error('Os campos removidos do perfil local estao invalidos')
+    }
+    return [...new Set(value as CollectorProfileField[])]
+  },
+
+  clearSyncedProfileFields(fields: CollectorProfileField[]) {
+    const remaining = this.getClearedProfileFields().filter((field) => !fields.includes(field))
+    if (remaining.length === 0) localStorage.removeItem(CLEARED_FIELDS_KEY)
+    else localStorage.setItem(CLEARED_FIELDS_KEY, JSON.stringify(remaining))
+  },
+
+  save(profile: CollectorProfile, options: { trackClearedFields?: boolean } = {}): CollectorProfile {
+    const previous = this.hasSavedProfile() ? this.get() : { ...defaultCollectorProfile }
     const normalized: CollectorProfile = {
       ...profile,
       name: profile.name.trim().slice(0, 80),
@@ -69,6 +97,29 @@ export const collectorProfileService = {
     }
     if (normalized.startedAt && !/^\d{4}-\d{2}-\d{2}$/.test(normalized.startedAt)) {
       throw new Error('Informe uma data válida para o início da coleção')
+    }
+    if (options.trackClearedFields !== false) {
+      const cleared = new Set(this.getClearedProfileFields())
+      const clearableFields: CollectorProfileField[] = [
+        'name',
+        'nickname',
+        'bio',
+        'favoritePokemon',
+        'startedAt',
+        'favoriteCard',
+      ]
+      for (const field of clearableFields) {
+        const wasSet = field === 'favoriteCard'
+          ? previous.favoriteCard !== undefined
+          : Boolean(previous[field])
+        const isSet = field === 'favoriteCard'
+          ? normalized.favoriteCard !== undefined
+          : Boolean(normalized[field])
+        if (wasSet && !isSet) cleared.add(field)
+        if (isSet) cleared.delete(field)
+      }
+      if (cleared.size > 0) localStorage.setItem(CLEARED_FIELDS_KEY, JSON.stringify([...cleared]))
+      else localStorage.removeItem(CLEARED_FIELDS_KEY)
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
     notifyProfileChanged()

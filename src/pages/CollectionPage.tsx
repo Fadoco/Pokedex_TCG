@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   IonAlert,
   IonButton,
@@ -20,13 +20,16 @@ import { Virtuoso } from 'react-virtuoso'
 import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
 import { collectionService } from '../services/collectionService'
-import type { CardCondition, UserCollectionItem } from '../interfaces/collection'
+import type {
+  CardCondition,
+  CollectionSortMode,
+  UserCollectionItem,
+} from '../interfaces/collection'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
 
 type ViewMode = 'album' | 'large' | 'compact' | 'list'
 type GroupMode = 'none' | 'set' | 'language' | 'category'
-type SortMode = 'recent' | 'name' | 'rarity' | 'quantity'
 type CollectionVirtualRow =
   | { key: string; type: 'heading'; label: string; languageHeading: boolean }
   | { key: string; type: 'cards'; items: UserCollectionItem[] }
@@ -40,6 +43,7 @@ const viewOptions: Array<{ value: ViewMode; label: string }> = [
 
 const conditions: CardCondition[] = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged']
 const emptyCollection: UserCollectionItem[] = []
+const collectionPageSize = 100
 
 function storedChoice<T extends string>(key: string, values: readonly T[], fallback: T): T {
   const stored = localStorage.getItem(key)
@@ -128,7 +132,7 @@ export function CollectionPage() {
     ['none', 'set', 'language', 'category'] as const,
     'set',
   ))
-  const [sortMode, setSortMode] = useState<SortMode>(() => storedChoice(
+  const [sortMode, setSortMode] = useState<CollectionSortMode>(() => storedChoice(
     'carddex:collection-sort',
     ['recent', 'name', 'rarity', 'quantity'] as const,
     'recent',
@@ -140,13 +144,32 @@ export function CollectionPage() {
   const navigate = useNavigate()
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
   const columns = useResponsiveGridColumns(viewMode)
-  const collectionQuery = useQuery({
-    queryKey: ['user-collection'],
-    queryFn: () => collectionService.list(),
+  const collectionQuery = useInfiniteQuery({
+    queryKey: ['user-collection-page', query, conditionFilter, languageFilter, sortMode],
+    queryFn: ({ pageParam }) => collectionService.search({
+      query,
+      condition: conditionFilter,
+      language: languageFilter,
+      sort: sortMode,
+      page: pageParam,
+      pageSize: collectionPageSize,
+    }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.page + 1 : undefined,
+  })
+  const summaryQuery = useQuery({
+    queryKey: ['user-collection-summary'],
+    queryFn: () => collectionService.getSummary(),
   })
   const removeMutation = useMutation({
     mutationFn: async (key: string) => collectionService.remove(key),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+      ])
+    },
   })
   const saveMutation = useMutation({
     mutationFn: async (item: UserCollectionItem) => collectionService.upsert({
@@ -169,35 +192,21 @@ export function CollectionPage() {
       category: item.category,
     }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['user-collection'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+      ])
       setEditingItem(null)
     },
   })
-  const items = collectionQuery.data ?? emptyCollection
-  const totalQuantity = items.reduce((total, item) => total + item.quantity, 0)
-  const duplicateQuantity = items.reduce((total, item) => total + Math.max(item.quantity - 1, 0), 0)
-  const investedByCurrency = items.reduce<Record<string, number>>((totals, item) => {
-    if (item.purchasePrice !== undefined && item.purchaseCurrency) {
-      totals[item.purchaseCurrency] = (totals[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
-    }
-    return totals
-  }, {})
-
-  const filteredItems = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase()
-    return [...items]
-      .filter((item) => conditionFilter === 'all' || item.condition === conditionFilter)
-      .filter((item) => languageFilter === 'all' || (item.language ?? 'en') === languageFilter)
-      .filter((item) => !normalizedQuery || [
-        item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
-      ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery)))
-      .sort((left, right) => {
-        if (sortMode === 'name') return left.name.localeCompare(right.name)
-        if (sortMode === 'rarity') return (left.rarity ?? '').localeCompare(right.rarity ?? '')
-        if (sortMode === 'quantity') return right.quantity - left.quantity
-        return right.updatedAt.localeCompare(left.updatedAt)
-      })
-  }, [conditionFilter, items, languageFilter, query, sortMode])
+  const items = collectionQuery.data?.pages.flatMap((page) => page.items) ?? emptyCollection
+  const summary = summaryQuery.data
+  const totalQuantity = summary?.totalQuantity ?? 0
+  const duplicateQuantity = summary?.duplicateQuantity ?? 0
+  const investedByCurrency = summary?.investedByCurrency ?? {}
+  const uniqueCount = summary?.uniqueCount
+  const filteredItems = items
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') return [['', filteredItems] as const]
@@ -258,7 +267,7 @@ export function CollectionPage() {
               <div>
                 <span className="eyebrow">SEU ÁLBUM DIGITAL</span>
                 <h1>Minha coleção</h1>
-                <p>{totalQuantity.toLocaleString('pt-BR')} exemplares · {items.length.toLocaleString('pt-BR')} cartas únicas</p>
+                <p>{totalQuantity.toLocaleString('pt-BR')} exemplares · {(uniqueCount ?? 0).toLocaleString('pt-BR')} cartas únicas</p>
               </div>
               <button type="button" className="album-add-button" onClick={() => navigate('/catalog')}>
                 + Adicionar cartas
@@ -267,7 +276,7 @@ export function CollectionPage() {
 
             <section className="collection-stats">
               <article><strong>{totalQuantity.toLocaleString('pt-BR')}</strong><span>Exemplares</span></article>
-              <article><strong>{items.length.toLocaleString('pt-BR')}</strong><span>Cartas únicas</span></article>
+              <article><strong>{(uniqueCount ?? 0).toLocaleString('pt-BR')}</strong><span>Cartas únicas</span></article>
               <article><strong>{duplicateQuantity.toLocaleString('pt-BR')}</strong><span>Duplicadas</span></article>
               {Object.entries(investedByCurrency).map(([currency, amount]) => (
                 <article key={currency}>
@@ -300,7 +309,7 @@ export function CollectionPage() {
                   updateStoredChoice('carddex:collection-language', event.detail.value, setLanguageFilter, setFilterStorageError)
                 }}>
                   <IonSelectOption value="all">Todos</IonSelectOption>
-                  {[...new Set(items.map((item) => item.language ?? 'en'))].sort().map((language) => (
+                  {(summary?.languages ?? []).map((language) => (
                     <IonSelectOption key={language} value={language}>{language.toUpperCase()}</IonSelectOption>
                   ))}
                 </IonSelect>
@@ -344,7 +353,7 @@ export function CollectionPage() {
             {removeMutation.isError && <p className="form-error">{removeMutation.error.message}</p>}
             {saveMutation.isError && <p className="form-error">{saveMutation.error.message}</p>}
 
-            {items.length === 0 ? (
+            {summary && uniqueCount === 0 ? (
               <div className="album-empty-state">
                 <div className="empty-card-stack" aria-hidden="true">✦</div>
                 <h2>Seu álbum começa com uma carta</h2>
@@ -364,6 +373,11 @@ export function CollectionPage() {
                   customScrollParent={scrollElement}
                   computeItemKey={(_, row) => row.key}
                   increaseViewportBy={400}
+                  endReached={() => {
+                    if (collectionQuery.hasNextPage && !collectionQuery.isFetchingNextPage) {
+                      void collectionQuery.fetchNextPage()
+                    }
+                  }}
                   itemContent={(_, row) => row.type === 'heading'
                     ? (
                       <section className="album-group album-virtual-heading">

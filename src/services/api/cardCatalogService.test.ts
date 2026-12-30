@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CardSearchResult } from '../../interfaces/card'
+import { catalogLanguages } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter } from './types'
 import { CardCatalogService } from './cardCatalogService'
 
@@ -101,6 +102,27 @@ describe('CardCatalogService', () => {
     expect(adapter.searchCards).not.toHaveBeenCalled()
   })
 
+  it('searches online when a downloaded catalog has no matching cards', async () => {
+    const remoteResult: CardSearchResult = {
+      cards: [],
+      page: 1,
+      pageSize: 24,
+      totalCount: 0,
+      source: 'tcgdex',
+    }
+    const storage = createStorage(42)
+    storage.searchCards.mockResolvedValue(remoteResult)
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn().mockResolvedValue(remoteResult),
+      getCard: vi.fn(),
+    }
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.search('new card')).resolves.toEqual(remoteResult)
+    expect(adapter.searchCards).toHaveBeenCalledWith('new card', 1, 24, 'en')
+  })
+
   it('persists every card from the complete source catalog', async () => {
     const card = {
       id: 'basep-1',
@@ -130,6 +152,81 @@ describe('CardCatalogService', () => {
 
     await expect(service.syncCompleteCatalog('en', progress)).resolves.toBe(1)
     expect(storage.saveCards).toHaveBeenCalledWith([card], progress)
+  })
+
+  it('does not save a new revision marker when local persistence fails', async () => {
+    const card = {
+      id: 'basep-1',
+      name: 'Pikachu',
+      localNumber: '1',
+      language: 'en',
+      types: [],
+      source: 'tcgdex' as const,
+      subtypes: [],
+      nationalPokedexNumbers: [],
+      evolvesTo: [],
+      abilities: [],
+      attacks: [],
+      weaknesses: [],
+      resistances: [],
+      raw: { id: 'basep-1' },
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+      listAllCards: vi.fn(),
+      syncCatalog: vi.fn().mockResolvedValue({
+        cards: [card],
+        etag: '"catalog-1"',
+        contentLength: '120',
+        notModified: false,
+      }),
+    }
+    const storage = createStorage()
+    storage.saveCards.mockRejectedValue(new Error('database unavailable'))
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.syncCompleteCatalog('en')).rejects.toThrow('database unavailable')
+    expect(memoryStorage.has('pokedex:tcgdex-etag:en')).toBe(false)
+    expect(memoryStorage.has('pokedex:tcgdex-content-length:en')).toBe(false)
+  })
+
+  it('detects an unseen revision across downloaded languages', async () => {
+    for (const { code } of catalogLanguages) {
+      memoryStorage.set(`pokedex:tcgdex-etag:${code}`, '"catalog-1"')
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+      getCatalogRevision: vi.fn(async (language) => ({
+        etag: language === 'pt' ? '"catalog-2"' : '"catalog-1"',
+        notModified: false,
+      })),
+    }
+    const service = new CardCatalogService([adapter], createStorage(42))
+
+    await expect(service.hasCatalogUpdates()).resolves.toBe(true)
+    expect(adapter.getCatalogRevision).toHaveBeenCalledTimes(catalogLanguages.length)
+  })
+
+  it('reports the catalog as current when all downloaded revisions match', async () => {
+    for (const { code } of catalogLanguages) {
+      memoryStorage.set(`pokedex:tcgdex-etag:${code}`, '"catalog-1"')
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+      getCatalogRevision: vi.fn(async () => ({
+        etag: '"catalog-1"',
+        notModified: false,
+      })),
+    }
+    const service = new CardCatalogService([adapter], createStorage(42))
+
+    await expect(service.hasCatalogUpdates()).resolves.toBe(false)
   })
 
   it('uses the saved local catalog when TCGdex returns not-modified', async () => {

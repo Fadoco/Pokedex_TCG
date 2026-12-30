@@ -10,7 +10,7 @@ import type { CatalogLanguage } from '../../interfaces/catalogLanguage'
 import { isCatalogLanguage } from '../../interfaces/catalogLanguage'
 import type { CollectorProfile } from '../../interfaces/collector'
 import type { FavoriteCard } from '../../interfaces/favorite'
-import { collectorProfileService } from '../collectorProfileService'
+import { collectorProfileService, type CollectorProfileField } from '../collectorProfileService'
 import { favoritesService } from '../favoritesService'
 import { useAppStore } from '../../store/appStore'
 import { getFirebaseClient } from './firebaseClient'
@@ -119,17 +119,27 @@ function kindFromId(value: string): PersonalDataKind {
   throw new Error('O Firebase retornou uma categoria pessoal desconhecida.')
 }
 
-export function mergeProfiles(local: CollectorProfile, remote: CollectorProfile): CollectorProfile {
-  return {
+export function mergeProfiles(
+  local: CollectorProfile,
+  remote: CollectorProfile,
+  clearedFields: readonly CollectorProfileField[] = [],
+): CollectorProfile {
+  const cleared = new Set(clearedFields)
+  const startedAt = cleared.has('startedAt') ? local.startedAt : local.startedAt || remote.startedAt
+  const favoriteCard = cleared.has('favoriteCard') ? undefined : local.favoriteCard ?? remote.favoriteCard
+  const merged: CollectorProfile = {
     ...remote,
-    name: local.name || remote.name,
-    nickname: local.nickname || remote.nickname,
-    bio: local.bio || remote.bio,
-    favoritePokemon: local.favoritePokemon || remote.favoritePokemon,
-    startedAt: local.startedAt || remote.startedAt,
-    favoriteCard: local.favoriteCard ?? remote.favoriteCard,
+    name: cleared.has('name') ? local.name : local.name || remote.name,
+    nickname: cleared.has('nickname') ? local.nickname : local.nickname || remote.nickname,
+    bio: cleared.has('bio') ? local.bio : local.bio || remote.bio,
+    favoritePokemon: cleared.has('favoritePokemon') ? local.favoritePokemon : local.favoritePokemon || remote.favoritePokemon,
     visibility: local.visibility,
   }
+  if (startedAt === undefined) delete merged.startedAt
+  else merged.startedAt = startedAt
+  if (favoriteCard === undefined) delete merged.favoriteCard
+  else merged.favoriteCard = favoriteCard
+  return merged
 }
 
 export function mergeFavorites(local: FavoriteCard[], remote: FavoriteCard[]) {
@@ -261,7 +271,7 @@ class PersonalDataSyncService {
   private applyLocal(kind: PersonalDataKind, value: ValidCloudDataRecord['value']) {
     this.applyingRemote = true
     try {
-      if (kind === 'profile' && isProfile(value)) collectorProfileService.save(value)
+      if (kind === 'profile' && isProfile(value)) collectorProfileService.save(value, { trackClearedFields: false })
       if (kind === 'favorites' && Array.isArray(value) && value.every(isFavorite)) {
         favoritesService.replace(value)
       }
@@ -309,7 +319,9 @@ class PersonalDataSyncService {
       const cloud = remote.get(kind)
       const local = this.localValue(kind)
       if (!cloud) {
-        await this.writeValue(kind, local, nextTimestamp())
+        const clearedFields = kind === 'profile' ? collectorProfileService.getClearedProfileFields() : []
+        const written = await this.writeValue(kind, local, nextTimestamp())
+        if (written && kind === 'profile') collectorProfileService.clearSyncedProfileFields(clearedFields)
         continue
       }
       if (!this.hasLocalValue(kind)) {
@@ -317,13 +329,15 @@ class PersonalDataSyncService {
         localSyncTimes.set(syncKey(uid, kind), cloud.updatedAt)
         continue
       }
+      const clearedFields = kind === 'profile' ? collectorProfileService.getClearedProfileFields() : []
       const merged = kind === 'profile'
-        ? mergeProfiles(local as CollectorProfile, cloud.value as CollectorProfile)
+        ? mergeProfiles(local as CollectorProfile, cloud.value as CollectorProfile, clearedFields)
         : kind === 'favorites'
           ? mergeFavorites(local as FavoriteCard[], cloud.value as FavoriteCard[])
           : mergePreferences(local as AppPreferences, cloud.value as AppPreferences)
       const updatedAt = nextTimestamp(cloud.updatedAt)
-      await this.writeValue(kind, merged, updatedAt)
+      const written = await this.writeValue(kind, merged, updatedAt)
+      if (written && kind === 'profile') collectorProfileService.clearSyncedProfileFields(clearedFields)
     }
 
     if (this.uid !== uid) return
@@ -355,16 +369,18 @@ class PersonalDataSyncService {
     if (!uid) return
     const key = syncKey(uid, kind)
     const updatedAt = nextTimestamp(localSyncTimes.get(key))
-    await this.writeValue(kind, this.localValue(kind), updatedAt)
+    const clearedFields = kind === 'profile' ? collectorProfileService.getClearedProfileFields() : []
+    const written = await this.writeValue(kind, this.localValue(kind), updatedAt)
+    if (written && kind === 'profile') collectorProfileService.clearSyncedProfileFields(clearedFields)
   }
 
   private async writeValue(
     kind: PersonalDataKind,
     value: CollectorProfile | FavoriteCard[] | AppPreferences,
     updatedAt: string,
-  ) {
+  ): Promise<boolean> {
     const uid = this.uid
-    if (!uid) return
+    if (!uid) return false
     if (kind === 'favorites' && (value as FavoriteCard[]).length > favoriteLimit) {
       throw new Error(`A nuvem aceita até ${favoriteLimit} favoritos por conta.`)
     }
@@ -381,10 +397,11 @@ class PersonalDataSyncService {
       transaction.set(recordRef, record)
       return record as ValidCloudDataRecord
     })
-    if (this.uid !== uid) return
+    if (this.uid !== uid) return false
     localSyncTimes.set(syncKey(uid, kind), winner.updatedAt)
     if (winner.updatedAt !== updatedAt) this.applyLocal(kind, winner.value)
     this.statusCallback?.('synced', `${kind} sincronizado.`)
+    return true
   }
 }
 

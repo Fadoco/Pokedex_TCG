@@ -3,7 +3,13 @@ import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite'
 import type { CardReference, CatalogCard, CardSearchResult } from '../interfaces/card'
 import type { CatalogLanguage } from '../interfaces/catalogLanguage'
 import type { PriceHistoryEntry } from '../interfaces/price'
-import type { CollectionSyncChange, UserCollectionItem } from '../interfaces/collection'
+import type {
+  CollectionSearchOptions,
+  CollectionSearchResult,
+  CollectionSummary,
+  CollectionSyncChange,
+  UserCollectionItem,
+} from '../interfaces/collection'
 import { hasCatalogCardChanged, toIndexedCard, type IndexedCard } from './catalogCardPersistence'
 import { migrations, schemaVersion } from './migrations'
 
@@ -16,6 +22,8 @@ interface DatabaseAdapter {
   savePriceHistory(card: CatalogCard, entries: PriceHistoryEntry[]): Promise<void>
   getPriceHistory(card: CardReference): Promise<PriceHistoryEntry[]>
   listCollectionItems(): Promise<UserCollectionItem[]>
+  searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult>
+  getCollectionSummary(): Promise<CollectionSummary>
   upsertCollectionItems(items: UserCollectionItem[]): Promise<void>
   removeCollectionItem(key: string): Promise<void>
   listCollectionSyncChanges(): Promise<CollectionSyncChange[]>
@@ -55,6 +63,32 @@ function normalizeDbCard(row: Record<string, unknown>): CatalogCard {
   }
 }
 
+function normalizeCollectionRow(row: Record<string, unknown>): UserCollectionItem {
+  return {
+    key: String(row.item_key),
+    source: String(row.source_name) as CatalogCard['source'],
+    cardId: String(row.card_id),
+    language: String(row.language_code),
+    name: String(row.name),
+    imageSmall: typeof row.image_small === 'string' ? row.image_small : undefined,
+    setName: typeof row.set_name === 'string' ? row.set_name : undefined,
+    cardNumber: String(row.card_number),
+    rarity: typeof row.rarity === 'string' ? row.rarity : undefined,
+    quantity: Number(row.quantity),
+    condition: String(row.condition) as UserCollectionItem['condition'],
+    finish: String(row.finish),
+    acquiredAt: typeof row.acquired_at === 'string' ? row.acquired_at : undefined,
+    purchasePrice: typeof row.purchase_price === 'number' ? row.purchase_price : undefined,
+    purchaseCurrency: typeof row.purchase_currency === 'string'
+      ? row.purchase_currency as UserCollectionItem['purchaseCurrency']
+      : undefined,
+    storageLocation: typeof row.storage_location === 'string' ? row.storage_location : undefined,
+    notes: typeof row.notes === 'string' ? row.notes : undefined,
+    category: typeof row.category === 'string' ? row.category : undefined,
+    updatedAt: String(row.updated_at),
+  }
+}
+
 function storedCardId(card: CatalogCard) {
   return card.source === 'tcgdex' ? `${card.language}:${card.id}` : card.id
 }
@@ -78,6 +112,31 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     }
     await this.database.open()
 
+    await this.database.execute(`CREATE TABLE IF NOT EXISTS collection_items (
+      item_key TEXT PRIMARY KEY,
+      source_name TEXT NOT NULL,
+      card_id TEXT NOT NULL,
+      language_code TEXT NOT NULL DEFAULT 'en',
+      name TEXT NOT NULL,
+      image_small TEXT,
+      set_name TEXT,
+      card_number TEXT NOT NULL,
+      rarity TEXT,
+      quantity INTEGER NOT NULL CHECK(quantity > 0),
+      condition TEXT NOT NULL,
+      finish TEXT NOT NULL,
+      acquired_at TEXT,
+      purchase_price REAL,
+      purchase_currency TEXT,
+      storage_location TEXT,
+      notes TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(source_name, card_id, language_code)
+    )`)
+    const collectionColumns = await this.database.query('PRAGMA table_info(collection_items)')
+    if (!(collectionColumns.values ?? []).some((column) => column.name === 'category')) {
+      await this.database.execute('ALTER TABLE collection_items ADD COLUMN category TEXT')
+    }
     for (const statement of migrations) await this.database.execute(statement)
     await this.database.execute(
       `UPDATE cards SET source_id = COALESCE(language_code, 'en') || ':' || source_id
@@ -257,31 +316,94 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const result = await this.getDb().query(
       `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
         card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
-        purchase_currency, storage_location, notes, updated_at
+        purchase_currency, storage_location, notes, category, updated_at
        FROM collection_items ORDER BY updated_at DESC`,
     )
-    return (result.values ?? []).map((row) => ({
-      key: String(row.item_key),
-      source: String(row.source_name) as CatalogCard['source'],
-      cardId: String(row.card_id),
-      language: String(row.language_code),
-      name: String(row.name),
-      imageSmall: typeof row.image_small === 'string' ? row.image_small : undefined,
-      setName: typeof row.set_name === 'string' ? row.set_name : undefined,
-      cardNumber: String(row.card_number),
-      rarity: typeof row.rarity === 'string' ? row.rarity : undefined,
-      quantity: Number(row.quantity),
-      condition: String(row.condition) as UserCollectionItem['condition'],
-      finish: String(row.finish),
-      acquiredAt: typeof row.acquired_at === 'string' ? row.acquired_at : undefined,
-      purchasePrice: typeof row.purchase_price === 'number' ? row.purchase_price : undefined,
-      purchaseCurrency: typeof row.purchase_currency === 'string'
-        ? row.purchase_currency as UserCollectionItem['purchaseCurrency']
-        : undefined,
-      storageLocation: typeof row.storage_location === 'string' ? row.storage_location : undefined,
-      notes: typeof row.notes === 'string' ? row.notes : undefined,
-      updatedAt: String(row.updated_at),
-    }))
+    return (result.values ?? []).map(normalizeCollectionRow)
+  }
+
+  async searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
+    const db = this.getDb()
+    const where: string[] = []
+    const values: unknown[] = []
+    if (options.condition && options.condition !== 'all') {
+      where.push('condition = ?')
+      values.push(options.condition)
+    }
+    if (options.language && options.language !== 'all') {
+      where.push('language_code = ?')
+      values.push(options.language)
+    }
+    const search = (options.query ?? '').trim()
+    if (search) {
+      const pattern = `%${search}%`
+      where.push(`(name LIKE ? COLLATE NOCASE OR set_name LIKE ? COLLATE NOCASE
+        OR card_number LIKE ? COLLATE NOCASE OR rarity LIKE ? COLLATE NOCASE
+        OR category LIKE ? COLLATE NOCASE OR notes LIKE ? COLLATE NOCASE)`)
+      values.push(pattern, pattern, pattern, pattern, pattern, pattern)
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
+    const orderBy = options.sort === 'name'
+      ? 'name COLLATE NOCASE ASC, updated_at DESC'
+      : options.sort === 'rarity'
+        ? 'rarity COLLATE NOCASE ASC, name COLLATE NOCASE ASC'
+        : options.sort === 'quantity'
+          ? 'quantity DESC, name COLLATE NOCASE ASC'
+          : 'updated_at DESC'
+    const countResult = await db.query(
+      `SELECT COUNT(*) AS count FROM collection_items ${whereSql}`,
+      values,
+    )
+    const totalCount = Number(countResult.values?.[0]?.count ?? 0)
+    const pageSize = Math.max(1, options.pageSize)
+    const page = Math.max(1, options.page)
+    const result = await db.query(
+      `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
+        card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
+        purchase_currency, storage_location, notes, category, updated_at
+       FROM collection_items ${whereSql}
+       ORDER BY ${orderBy}
+       LIMIT ? OFFSET ?`,
+      [...values, pageSize, (page - 1) * pageSize],
+    )
+    const items = (result.values ?? []).map(normalizeCollectionRow)
+    return {
+      items,
+      page,
+      pageSize,
+      totalCount,
+      hasMore: (page - 1) * pageSize + items.length < totalCount,
+    }
+  }
+
+  async getCollectionSummary(): Promise<CollectionSummary> {
+    const db = this.getDb()
+    const totals = await db.query(
+      `SELECT COUNT(*) AS unique_count,
+        COALESCE(SUM(quantity), 0) AS total_quantity,
+        COALESCE(SUM(CASE WHEN quantity > 1 THEN quantity - 1 ELSE 0 END), 0) AS duplicate_quantity
+       FROM collection_items`,
+    )
+    const invested = await db.query(
+      `SELECT purchase_currency, COALESCE(SUM(purchase_price * quantity), 0) AS amount
+       FROM collection_items
+       WHERE purchase_price IS NOT NULL AND purchase_currency IS NOT NULL
+       GROUP BY purchase_currency`,
+    )
+    const languages = await db.query(
+      `SELECT DISTINCT language_code FROM collection_items ORDER BY language_code`,
+    )
+    const investedByCurrency: Record<string, number> = {}
+    for (const row of invested.values ?? []) {
+      investedByCurrency[String(row.purchase_currency)] = Number(row.amount)
+    }
+    return {
+      uniqueCount: Number(totals.values?.[0]?.unique_count ?? 0),
+      totalQuantity: Number(totals.values?.[0]?.total_quantity ?? 0),
+      duplicateQuantity: Number(totals.values?.[0]?.duplicate_quantity ?? 0),
+      investedByCurrency,
+      languages: (languages.values ?? []).map((row) => String(row.language_code)),
+    }
   }
 
   async upsertCollectionItems(items: UserCollectionItem[]) {
@@ -290,21 +412,22 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     const sql = `INSERT INTO collection_items (
       item_key, source_name, card_id, language_code, name, image_small, set_name, card_number,
       rarity, quantity, condition, finish, acquired_at, purchase_price, purchase_currency,
-      storage_location, notes, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      storage_location, notes, category, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(item_key) DO UPDATE SET
       name = excluded.name, image_small = excluded.image_small, set_name = excluded.set_name,
       card_number = excluded.card_number, rarity = excluded.rarity, quantity = excluded.quantity,
       condition = excluded.condition, finish = excluded.finish, acquired_at = excluded.acquired_at,
       purchase_price = excluded.purchase_price, purchase_currency = excluded.purchase_currency,
-      storage_location = excluded.storage_location, notes = excluded.notes, updated_at = excluded.updated_at`
+      storage_location = excluded.storage_location, notes = excluded.notes, category = excluded.category,
+      updated_at = excluded.updated_at`
     await db.executeSet(items.map((item) => ({
       statement: sql,
       values: [
         item.key, item.source, item.cardId, item.language ?? 'en', item.name, item.imageSmall ?? null,
         item.setName ?? null, item.cardNumber, item.rarity ?? null, item.quantity, item.condition,
         item.finish, item.acquiredAt ?? null, item.purchasePrice ?? null, item.purchaseCurrency ?? null,
-        item.storageLocation ?? null, item.notes ?? null, item.updatedAt,
+        item.storageLocation ?? null, item.notes ?? null, item.category ?? null, item.updatedAt,
       ],
     })))
   }
@@ -391,6 +514,18 @@ class WebStorageAdapter implements DatabaseAdapter {
           store.createIndex('updatedAt', 'updatedAt')
           store.createIndex('setName', 'setName')
           store.createIndex('language', 'language')
+          store.createIndex('name', 'name')
+          store.createIndex('rarity', 'rarity')
+          store.createIndex('quantity', 'quantity')
+          store.createIndex('condition', 'condition')
+          store.createIndex('category', 'category')
+        } else {
+          const store = request.transaction?.objectStore('collection-items')
+          if (store && !store.indexNames.contains('name')) store.createIndex('name', 'name')
+          if (store && !store.indexNames.contains('rarity')) store.createIndex('rarity', 'rarity')
+          if (store && !store.indexNames.contains('quantity')) store.createIndex('quantity', 'quantity')
+          if (store && !store.indexNames.contains('condition')) store.createIndex('condition', 'condition')
+          if (store && !store.indexNames.contains('category')) store.createIndex('category', 'category')
         }
         if (!database.objectStoreNames.contains('collection-sync-outbox')) {
           database.createObjectStore('collection-sync-outbox', { keyPath: 'key' })
@@ -572,6 +707,75 @@ class WebStorageAdapter implements DatabaseAdapter {
     })
   }
 
+  async searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
+    const pageSize = Math.max(1, options.pageSize)
+    const page = Math.max(1, options.page)
+    const start = (page - 1) * pageSize
+    const normalizedQuery = (options.query ?? '').trim().toLocaleLowerCase()
+    return new Promise<CollectionSearchResult>((resolve, reject) => {
+      const transaction = this.getDb().transaction('collection-items', 'readonly')
+      const store = transaction.objectStore('collection-items')
+      const indexName = options.sort === 'name'
+        ? 'name'
+        : options.sort === 'rarity'
+          ? 'rarity'
+          : options.sort === 'quantity'
+            ? 'quantity'
+            : 'updatedAt'
+      const direction: IDBCursorDirection = options.sort === 'quantity'
+        ? 'prev'
+        : options.sort === 'recent' || options.sort === undefined
+          ? 'prev'
+          : 'next'
+      const request = store.index(indexName).openCursor(null, direction)
+      const items: UserCollectionItem[] = []
+      let totalCount = 0
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const item = cursor.value as UserCollectionItem
+        const matchesCondition = !options.condition || options.condition === 'all' || item.condition === options.condition
+        const matchesLanguage = !options.language || options.language === 'all' || (item.language ?? 'en') === options.language
+        const matchesQuery = !normalizedQuery || [
+          item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
+        ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery))
+        if (matchesCondition && matchesLanguage && matchesQuery) {
+          if (totalCount >= start && totalCount < start + pageSize) items.push(item)
+          totalCount += 1
+        }
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('A busca da colecao foi cancelada'))
+      transaction.oncomplete = () => resolve({
+        items,
+        page,
+        pageSize,
+        totalCount,
+        hasMore: start + items.length < totalCount,
+      })
+    })
+  }
+
+  async getCollectionSummary(): Promise<CollectionSummary> {
+    const items = await this.listCollectionItems()
+    const investedByCurrency: Record<string, number> = {}
+    for (const item of items) {
+      if (item.purchasePrice !== undefined && item.purchaseCurrency) {
+        investedByCurrency[item.purchaseCurrency] =
+          (investedByCurrency[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
+      }
+    }
+    return {
+      uniqueCount: items.length,
+      totalQuantity: items.reduce((total, item) => total + item.quantity, 0),
+      duplicateQuantity: items.reduce((total, item) => total + Math.max(item.quantity - 1, 0), 0),
+      investedByCurrency,
+      languages: [...new Set(items.map((item) => item.language ?? 'en'))].sort(),
+    }
+  }
+
   async upsertCollectionItems(items: UserCollectionItem[]) {
     if (items.length === 0) return
     const database = this.getDb()
@@ -676,6 +880,14 @@ class DatabaseService implements DatabaseAdapter {
 
   listCollectionItems() {
     return this.adapter.listCollectionItems()
+  }
+
+  searchCollectionItems(options: CollectionSearchOptions) {
+    return this.adapter.searchCollectionItems(options)
+  }
+
+  getCollectionSummary() {
+    return this.adapter.getCollectionSummary()
   }
 
   upsertCollectionItems(items: UserCollectionItem[]) {

@@ -54,4 +54,34 @@ describe('personalDataSyncService merge helpers', () => {
     expect(merged.favoriteCard).toEqual(local.favoriteCard)
     expect(merged.visibility).toEqual(local.visibility)
   })
+
+  it('does not refill profile fields the user intentionally cleared', () => {
+    const local = { ...defaultCollectorProfile, nickname: '' }
+    const remote = { ...defaultCollectorProfile, nickname: 'old-trainer' }
+
+    const merged = mergeProfiles(local, remote, ['nickname'])
+
+    expect(merged.nickname).toBe('')
+  })
+
+  it('omits cleared optional fields instead of sending undefined to Firestore', () => {
+    const local = { ...defaultCollectorProfile }
+    const remote = {
+      ...defaultCollectorProfile,
+      startedAt: '2020-01-01',
+      favoriteCard: {
+        key: 'tcgdex:en:card-1',
+        cardId: 'card-1',
+        source: 'tcgdex' as const,
+        language: 'en',
+        name: 'Pikachu',
+        localNumber: '1',
+      },
+    }
+
+    const merged = mergeProfiles(local, remote, ['startedAt', 'favoriteCard'])
+
+    expect(merged).not.toHaveProperty('startedAt')
+    expect(merged).not.toHaveProperty('favoriteCard')
+  })
 })

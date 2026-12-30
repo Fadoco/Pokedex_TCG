@@ -8,6 +8,8 @@ interface StoredImage {
   savedAt: string
 }
 
+export type CardImageBackupEntry = StoredImage
+
 const DATABASE_NAME = 'pokedex-tcg'
 const DATABASE_VERSION = 8
 const STORE_NAME = 'image-overrides'
@@ -183,6 +185,43 @@ class CardImageService {
     const previousUrl = objectUrls.get(key)
     if (previousUrl) URL.revokeObjectURL(previousUrl)
     objectUrls.delete(key)
+  }
+
+  async exportAll(): Promise<CardImageBackupEntry[]> {
+    const database = await this.openDatabase()
+    return new Promise<CardImageBackupEntry[]>((resolve, reject) => {
+      const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll()
+      request.onsuccess = () => resolve(request.result as CardImageBackupEntry[])
+      request.onerror = () => reject(request.error)
+    })
+  }
+
+  async importAll(entries: CardImageBackupEntry[]): Promise<void> {
+    if (entries.some((entry) => (
+      typeof entry.key !== 'string'
+      || !(entry.blob instanceof Blob)
+      || !['image/jpeg', 'image/png', 'image/webp'].includes(entry.contentType)
+      || entry.blob.size === 0
+      || entry.blob.size > MAX_IMAGE_BYTES
+    ))) {
+      throw new Error('O backup contem uma imagem de carta invalida')
+    }
+
+    const database = await this.openDatabase()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      entries.forEach((entry) => store.put(entry))
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Restauracao das imagens de cartas foi cancelada'))
+    })
+
+    for (const entry of entries) {
+      const previousUrl = objectUrls.get(entry.key)
+      if (previousUrl) URL.revokeObjectURL(previousUrl)
+      objectUrls.delete(entry.key)
+    }
   }
 }
 

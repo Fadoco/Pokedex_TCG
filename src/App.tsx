@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { IonApp, IonLoading, setupIonicReact } from '@ionic/react'
+import { useCallback, useEffect, useState } from 'react'
+import { IonApp, IonButton, IonLoading, setupIonicReact } from '@ionic/react'
 import '@ionic/react/css/core.css'
 import '@ionic/react/css/normalize.css'
 import '@ionic/react/css/structure.css'
@@ -25,6 +25,12 @@ function App() {
   const databaseReady = useAppStore((state) => state.databaseReady)
   const setDatabaseReady = useAppStore((state) => state.setDatabaseReady)
 
+  const initializeDatabase = useCallback(() => databaseService.initialize()
+    .then(() => setDatabaseReady(true))
+    .catch((error: unknown) => {
+      setDatabaseError(error instanceof Error ? error.message : 'Falha ao inicializar o banco local')
+    }), [setDatabaseReady])
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
@@ -45,7 +51,20 @@ function App() {
         <IonLoading isOpen={!databaseError && !databaseReady} message="Preparando banco local..." />
         {databaseReady && <AndroidUpdateNotice />}
         {databaseError
-          ? <div className="database-error">{databaseError}</div>
+          ? (
+            <div className="database-error">
+              <div role="alert" aria-live="assertive" className="database-error-card">
+                <h1>Não foi possível abrir os dados locais</h1>
+                <p>{databaseError}</p>
+                <IonButton onClick={() => {
+                  setDatabaseError(null)
+                  void initializeDatabase()
+                }}>
+                  Tentar novamente
+                </IonButton>
+              </div>
+            </div>
+          )
           : databaseReady && <AppRoutes />}
       </AppProviders>
     </IonApp>

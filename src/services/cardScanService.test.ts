@@ -15,4 +15,25 @@ describe('extractCardSearchTerms', () => {
       collectorNumber: '023',
     })
   })
+
+  it('corrects common OCR digit confusions in collector numbers', () => {
+    expect(extractCardSearchTerms('Pikachu ex\nO25/165')).toEqual({
+      query: 'Pikachu ex',
+      collectorNumber: '025',
+    })
+  })
+
+  it('keeps the name when OCR puts it on the collector-number line', () => {
+    expect(extractCardSearchTerms('Pikachu ex O25/165')).toEqual({
+      query: 'Pikachu ex',
+      collectorNumber: '025',
+    })
+  })
+
+  it('does not treat a collector number as the card name', () => {
+    expect(extractCardSearchTerms('O25/165')).toEqual({
+      query: '025',
+      collectorNumber: '025',
+    })
+  })
 })

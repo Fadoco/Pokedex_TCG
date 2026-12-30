@@ -7,6 +7,7 @@ import { databaseService } from '../../database/databaseService'
 
 const CACHE_PREFIX = 'pokedex:card-search:'
 const ETAG_PREFIX = 'pokedex:tcgdex-etag:'
+const CONTENT_LENGTH_PREFIX = 'pokedex:tcgdex-content-length:'
 
 interface CatalogStorage {
   searchCards(query: string, page: number, pageSize: number, language?: CatalogLanguage | 'all'): Promise<CardSearchResult>
@@ -29,7 +30,10 @@ export class CardCatalogService {
 
   async search(query: string, page = 1, pageSize = 24, language: CatalogLanguage | 'all' = 'en'): Promise<CardSearchResult> {
     const localCount = await this.storage.countCards(language)
-    if (localCount > 0) return this.storage.searchCards(query, page, pageSize, language)
+    if (localCount > 0) {
+      const localResult = await this.storage.searchCards(query, page, pageSize, language)
+      if (!query.trim() || localResult.cards.length > 0 || (localResult.totalCount ?? 0) > 0) return localResult
+    }
 
     const remoteLanguage = language === 'all' ? 'en' : language
     const cacheKey = `${CACHE_PREFIX}${remoteLanguage}:${query.toLowerCase().trim()}:${page}:${pageSize}`
@@ -75,13 +79,52 @@ export class CardCatalogService {
       if (retry.notModified) {
         throw new Error(`A fonte confirmou que nao houve mudanca, mas o catalogo local esta vazio para ${language}`)
       }
-      if (retry.etag) localStorage.setItem(etagKey, retry.etag)
       return retry
     }
 
-    if (result.etag) localStorage.setItem(etagKey, result.etag)
-    else if (!result.notModified) localStorage.removeItem(etagKey)
     return result
+  }
+
+  private async saveCatalogRevision(
+    language: CatalogLanguage,
+    result: CatalogSyncResult,
+    adapter: CardApiAdapter,
+  ) {
+    let { etag, contentLength } = result
+    if (!result.notModified && !etag && adapter.getCatalogRevision) {
+      const revision = await adapter.getCatalogRevision(language)
+      etag = revision.etag
+      contentLength = revision.contentLength ?? contentLength
+    }
+
+    const etagKey = `${ETAG_PREFIX}${language}`
+    const contentLengthKey = `${CONTENT_LENGTH_PREFIX}${language}`
+    if (etag) localStorage.setItem(etagKey, etag)
+    else if (!result.notModified) localStorage.removeItem(etagKey)
+    if (contentLength) localStorage.setItem(contentLengthKey, contentLength)
+    else if (!result.notModified) localStorage.removeItem(contentLengthKey)
+  }
+
+  async hasCatalogUpdates(): Promise<boolean> {
+    const adapter = this.adapters.find((source) => source.source === 'tcgdex')
+    const getCatalogRevision = adapter?.getCatalogRevision
+    if (!adapter || !getCatalogRevision) throw new Error('A verificacao de atualizacoes TCGdex nao esta disponivel')
+
+    const results = await Promise.all(catalogLanguages.map(async ({ code }) => {
+      if (await this.storage.countCards(code) === 0) return true
+
+      const etag = localStorage.getItem(`${ETAG_PREFIX}${code}`) ?? undefined
+      const contentLength = localStorage.getItem(`${CONTENT_LENGTH_PREFIX}${code}`)
+      if (!etag && !contentLength) return true
+
+      const revision = await getCatalogRevision.call(adapter, code, etag)
+      if (revision.notModified) return false
+      if (etag && revision.etag) return etag !== revision.etag
+      if (contentLength && revision.contentLength) return contentLength !== revision.contentLength
+      return true
+    }))
+
+    return results.some(Boolean)
   }
 
   async syncCompleteCatalog(language: CatalogLanguage = 'en', onProgress?: (processed: number, total: number) => void) {
@@ -91,6 +134,7 @@ export class CardCatalogService {
     const result = await this.getCatalogForSync(adapter, language)
     if (result.notModified) {
       const localCount = await this.storage.countCards(language)
+      await this.saveCatalogRevision(language, result, adapter)
       onProgress?.(localCount, localCount)
       return localCount
     }
@@ -98,6 +142,7 @@ export class CardCatalogService {
     if (cards.length === 0) throw new Error('A fonte retornou um catalogo vazio; nenhum dado foi salvo')
     onProgress?.(0, cards.length)
     await this.storage.saveCards(cards, onProgress)
+    await this.saveCatalogRevision(language, result, adapter)
     return cards.length
   }
 
@@ -112,6 +157,7 @@ export class CardCatalogService {
       const result = await this.getCatalogForSync(adapter, code)
       if (result.notModified) {
         const localCount = await this.storage.countCards(code)
+        await this.saveCatalogRevision(code, result, adapter)
         onProgress?.(code, index, localCount, localCount)
         totalSaved += localCount
         continue
@@ -120,6 +166,7 @@ export class CardCatalogService {
       if (cards.length === 0) throw new Error(`A fonte retornou um catalogo vazio para ${code}; a sincronizacao foi interrompida`)
       onProgress?.(code, index, 0, cards.length)
       await this.storage.saveCards(cards, (processed, total) => onProgress?.(code, index, processed, total))
+      await this.saveCatalogRevision(code, result, adapter)
       totalSaved += cards.length
     }
     return totalSaved

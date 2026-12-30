@@ -91,7 +91,6 @@ export function HomePage() {
             <h1>{profile?.name ? `Olá, ${profile.name}` : 'Seu álbum começa aqui'}</h1>
             <p>{profile?.nickname ? `@${profile.nickname}` : 'Um lugar para organizar as cartas que você ama.'}</p>
           </div>
-          <button type="button" className="dashboard-profile-link" onClick={() => navigate('/profile')} aria-label="Editar perfil">Editar perfil</button>
         </header>
         {profileQuery.isError && <p className="form-error" role="alert">{profileQuery.error.message}</p>}
 

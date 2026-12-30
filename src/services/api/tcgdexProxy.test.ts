@@ -40,4 +40,24 @@ describe('TCGdex conditional proxy', () => {
     expect(response.status).toBe(304)
     expect(response.headers.get('ETag')).toBe('"catalog-v2"')
   })
+
+  it('forwards HEAD revision checks without returning a response body', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(null, { status: 200, headers: { ETag: '"catalog-v2"', 'Content-Length': '4096' } }),
+    )
+    const response = await handleTcgDexCatalogProxy(
+      new Request('https://carddex.example/api/tcgdex/pt/cards', { method: 'HEAD' }),
+      'pt/cards',
+      fetcher,
+    )
+
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://api.tcgdex.net/v2/pt/cards',
+      expect.objectContaining({ method: 'HEAD' }),
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('ETag')).toBe('"catalog-v2"')
+    expect(response.headers.get('Content-Length')).toBe('4096')
+    expect(await response.text()).toBe('')
+  })
 })

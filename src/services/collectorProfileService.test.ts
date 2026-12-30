@@ -5,6 +5,7 @@ const storage = new Map<string, string>()
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => storage.get(key) ?? null,
   setItem: (key: string, value: string) => storage.set(key, value),
+  removeItem: (key: string) => storage.delete(key),
 })
 
 beforeEach(() => storage.clear())
@@ -31,5 +32,16 @@ describe('collectorProfileService', () => {
     }))
 
     expect(() => collectorProfileService.get()).toThrow('carta favorita salva no perfil')
+  })
+
+  it('remembers when a saved profile field was intentionally cleared', () => {
+    const saved = collectorProfileService.save({
+      ...collectorProfileService.get(),
+      nickname: 'trainer',
+    })
+
+    collectorProfileService.save({ ...saved, nickname: '' })
+
+    expect(collectorProfileService.getClearedProfileFields()).toContain('nickname')
   })
 })

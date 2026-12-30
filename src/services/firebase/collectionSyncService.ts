@@ -1,17 +1,32 @@
 import {
   collection,
   doc,
+  getDocFromServer,
   getDocsFromServer,
   onSnapshot,
+  orderBy,
+  query,
   runTransaction,
   type DocumentData,
   type Unsubscribe,
+  where,
 } from 'firebase/firestore'
 import type { CollectionSyncChange, UserCollectionItem } from '../../interfaces/collection'
 import { collectionService } from '../collectionService'
 import { getFirebaseClient } from './firebaseClient'
 
 export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
+
+interface CloudCollectionChange extends CollectionSyncChange {
+  revision?: number
+}
+
+interface CollectionRevisionRecord {
+  ownerId: string
+  revision: number
+}
+
+const revisionStoragePrefix = 'carddex:collection-sync-revision:v1:'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -32,19 +47,21 @@ function isCollectionItem(value: unknown): value is UserCollectionItem {
     && Number.isFinite(Date.parse(value.updatedAt))
 }
 
-function parseCloudChange(ownerId: string, value: DocumentData): CollectionSyncChange {
+function parseCloudChange(ownerId: string, value: DocumentData): CloudCollectionChange {
   if (value.ownerId !== ownerId
     || typeof value.key !== 'string'
     || typeof value.updatedAt !== 'string'
     || !Number.isFinite(Date.parse(value.updatedAt))
-    || typeof value.deleted !== 'boolean') {
+    || typeof value.deleted !== 'boolean'
+    || (value.revision !== undefined && (!Number.isInteger(value.revision) || value.revision < 1))) {
     throw new Error('O Firebase retornou um registro de sincronização inválido.')
   }
-  if (value.deleted) return { key: value.key, updatedAt: value.updatedAt, deleted: true }
+  const revision = typeof value.revision === 'number' ? value.revision : undefined
+  if (value.deleted) return { key: value.key, updatedAt: value.updatedAt, deleted: true, revision }
   if (!isCollectionItem(value.item) || value.item.key !== value.key) {
     throw new Error('O Firebase retornou uma carta inválida para sincronização.')
   }
-  return { key: value.key, updatedAt: value.updatedAt, deleted: false, item: value.item }
+  return { key: value.key, updatedAt: value.updatedAt, deleted: false, item: value.item, revision }
 }
 
 function entryForItem(item: UserCollectionItem): CollectionSyncChange {
@@ -67,6 +84,37 @@ function cloudDocument(uid: string, change: CollectionSyncChange) {
   }
 }
 
+function revisionStorageKey(uid: string) {
+  return `${revisionStoragePrefix}${uid}`
+}
+
+function readRevisionCursor(uid: string): number | null {
+  const raw = localStorage.getItem(revisionStorageKey(uid))
+  if (raw === null) return null
+  const revision = Number(raw)
+  if (!Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error('O marcador local de sincronização está inválido; não foi alterado.')
+  }
+  return revision
+}
+
+function saveRevisionCursor(uid: string, revision: number) {
+  if (!Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error('O Firebase retornou um número de revisão inválido.')
+  }
+  localStorage.setItem(revisionStorageKey(uid), String(revision))
+}
+
+function parseRevisionRecord(uid: string, value: unknown): CollectionRevisionRecord {
+  if (!isRecord(value)
+    || value.ownerId !== uid
+    || !Number.isSafeInteger(value.revision)
+    || Number(value.revision) < 0) {
+    throw new Error('O Firebase retornou o marcador de revisão da coleção inválido.')
+  }
+  return { ownerId: uid, revision: Number(value.revision) }
+}
+
 export function preferLocalChange(local: CollectionSyncChange, remote: CollectionSyncChange) {
   return Date.parse(local.updatedAt) > Date.parse(remote.updatedAt)
 }
@@ -76,6 +124,7 @@ class CollectionSyncService {
   private statusCallback: ((status: CloudSyncStatus, message?: string) => void) | null = null
   private listener: Unsubscribe | null = null
   private initialization: Promise<void> | null = null
+  private remoteChangeQueue: Promise<void> = Promise.resolve()
   private localEntries = new Map<string, CollectionSyncChange>()
   private localChangeHandler: (() => void) | null = null
   private onlineHandler: (() => void) | null = null
@@ -156,12 +205,24 @@ class CollectionSyncService {
       return
     }
 
-    this.statusCallback?.('syncing', 'Mesclando a coleção local com a nuvem...')
     const { db } = getFirebaseClient()
     const collectionRef = collection(db, 'users', uid, 'collection')
+    const revisionRef = doc(db, 'users', uid, 'collectionMeta', 'sync')
+    const baselineRevision = await this.ensureRevisionRecord(uid, revisionRef)
+    const storedCursor = readRevisionCursor(uid)
+    const incremental = storedCursor !== null && storedCursor <= baselineRevision
+    const cursor = incremental ? storedCursor : null
+    const remoteQuery = cursor === null
+      ? collectionRef
+      : query(collectionRef, where('revision', '>', cursor), orderBy('revision'))
+
+    this.statusCallback?.(
+      'syncing',
+      cursor === null ? 'Mesclando a coleção local com a nuvem...' : 'Buscando alterações novas da coleção...',
+    )
     const [remoteSnapshot, localItems, queuedChanges] = await Promise.all([
-      getDocsFromServer(collectionRef),
-      collectionService.list(),
+      getDocsFromServer(remoteQuery),
+      cursor === null ? collectionService.list() : Promise.resolve([]),
       collectionService.listSyncChanges(),
     ])
 
@@ -173,40 +234,133 @@ class CollectionSyncService {
         localEntries.set(change.key, change)
       }
     })
-    const remoteEntries = new Map<string, CollectionSyncChange>()
+    const remoteEntries = new Map<string, CloudCollectionChange>()
     remoteSnapshot.docs.forEach((entry) => {
       const change = parseCloudChange(uid, entry.data())
       remoteEntries.set(change.key, change)
     })
 
     this.localEntries = new Map(localEntries)
-    const allKeys = new Set([...localEntries.keys(), ...remoteEntries.keys()])
-    for (const key of allKeys) {
-      if (this.uid !== uid) return
-      const local = localEntries.get(key)
-      const remote = remoteEntries.get(key)
-      if (!local && remote) {
-        await this.applyRemote(remote)
-        continue
+    if (cursor === null) {
+      const allKeys = new Set([...localEntries.keys(), ...remoteEntries.keys()])
+      for (const key of allKeys) {
+        if (this.uid !== uid) return
+        const local = localEntries.get(key)
+        const remote = remoteEntries.get(key)
+        if (!local && remote) {
+          const complete = remote.revision === undefined
+            ? await this.ensureRemoteRevision(uid, remote)
+            : remote
+          await this.applyRemote(complete)
+          continue
+        }
+        if (local && (!remote || preferLocalChange(local, remote))) {
+          await this.writeLocalChange(uid, local)
+          continue
+        }
+        if (remote) {
+          const complete = remote.revision === undefined
+            ? await this.ensureRemoteRevision(uid, remote)
+            : remote
+          await this.applyRemote(complete)
+          if (local) await collectionService.clearSyncChange(key, local.updatedAt)
+        }
       }
-      if (local && (!remote || preferLocalChange(local, remote))) {
-        await this.writeLocalChange(uid, local)
-        continue
-      }
-      if (remote) {
+    } else {
+      for (const [key, remote] of remoteEntries) {
+        if (this.uid !== uid) return
+        const local = localEntries.get(key)
+        if (local && preferLocalChange(local, remote)) continue
         await this.applyRemote(remote)
         if (local) await collectionService.clearSyncChange(key, local.updatedAt)
       }
     }
 
     if (this.uid !== uid) return
+    let latestRevision = cursor ?? baselineRevision
+    for (const remote of remoteEntries.values()) {
+      if (remote.revision !== undefined) latestRevision = Math.max(latestRevision, remote.revision)
+    }
+
+    if (cursor === null) {
+      const catchupQuery = query(collectionRef, where('revision', '>', baselineRevision), orderBy('revision'))
+      const catchup = await getDocsFromServer(catchupQuery)
+      const pendingChanges = new Map((await collectionService.listSyncChanges()).map((change) => [change.key, change]))
+      for (const entry of catchup.docs) {
+        if (this.uid !== uid) return
+        const remote = parseCloudChange(uid, entry.data())
+        const local = pendingChanges.get(remote.key)
+        if (local && preferLocalChange(local, remote)) continue
+        await this.applyRemote(remote)
+        if (local) await collectionService.clearSyncChange(local.key, local.updatedAt)
+        if (remote.revision !== undefined) latestRevision = Math.max(latestRevision, remote.revision)
+      }
+    }
+
+    if (this.uid !== uid) return
+    const currentRevision = await this.readRevisionRecord(uid, revisionRef)
+    if (currentRevision < latestRevision) {
+      throw new Error('O marcador de revisão ficou atrás dos registros da coleção. Sincronize novamente.')
+    }
+    saveRevisionCursor(uid, latestRevision)
+    this.localEntries.clear()
+
     this.listener?.()
-    this.listener = onSnapshot(collectionRef, (snapshot) => {
-      void this.handleRemoteChanges(uid, snapshot.docChanges().map((change) => change.doc.data()))
+    const updatesQuery = query(collectionRef, where('revision', '>', latestRevision), orderBy('revision'))
+    this.listener = onSnapshot(updatesQuery, (snapshot) => {
+      void this.enqueueRemoteChanges(uid, snapshot.docChanges().map((change) => change.doc.data()))
         .catch((error: unknown) => this.reportError(error))
     }, (error) => this.reportError(error))
-    this.statusCallback?.('synced', 'Coleção sincronizada. Alterações locais serão enviadas automaticamente.')
+    await this.flushChanges(uid)
+    this.statusCallback?.(
+      'synced',
+      cursor === null
+        ? 'Coleção reconciliada. Alterações novas serão sincronizadas incrementalmente.'
+        : 'Alterações novas da coleção sincronizadas.',
+    )
     this.collectionChanged?.()
+  }
+
+  private async ensureRevisionRecord(
+    uid: string,
+    reference: ReturnType<typeof doc>,
+  ): Promise<number> {
+    const { db } = getFirebaseClient()
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(reference)
+      if (!snapshot.exists()) transaction.set(reference, { ownerId: uid, revision: 0 })
+      else parseRevisionRecord(uid, snapshot.data())
+    })
+    return this.readRevisionRecord(uid, reference)
+  }
+
+  private async readRevisionRecord(uid: string, reference: ReturnType<typeof doc>): Promise<number> {
+    const snapshot = await getDocFromServer(reference)
+    if (!snapshot.exists()) throw new Error('O marcador de revisão da coleção não foi criado.')
+    return parseRevisionRecord(uid, snapshot.data()).revision
+  }
+
+  private async ensureRemoteRevision(uid: string, change: CloudCollectionChange): Promise<CloudCollectionChange> {
+    if (change.revision !== undefined) return change
+    const { db } = getFirebaseClient()
+    const revisionRef = doc(db, 'users', uid, 'collectionMeta', 'sync')
+    const document = doc(db, 'users', uid, 'collection', encodeURIComponent(change.key))
+    return runTransaction(db, async (transaction) => {
+      const [metaSnapshot, itemSnapshot] = await Promise.all([
+        transaction.get(revisionRef),
+        transaction.get(document),
+      ])
+      if (!metaSnapshot.exists() || !itemSnapshot.exists()) {
+        throw new Error('A coleção mudou durante a reconciliação. Tente sincronizar novamente.')
+      }
+      const current = parseCloudChange(uid, itemSnapshot.data())
+      if (current.revision !== undefined) return current
+      const currentRevision = parseRevisionRecord(uid, metaSnapshot.data()).revision
+      const nextRevision = currentRevision + 1
+      transaction.set(document, { ...itemSnapshot.data(), revision: nextRevision })
+      transaction.set(revisionRef, { ownerId: uid, revision: nextRevision })
+      return { ...current, revision: nextRevision }
+    })
   }
 
   private async applyRemote(change: CollectionSyncChange) {
@@ -220,27 +374,60 @@ class CollectionSyncService {
 
   private async writeLocalChange(uid: string, change: CollectionSyncChange) {
     const { db } = getFirebaseClient()
+    const revisionRef = doc(db, 'users', uid, 'collectionMeta', 'sync')
     const document = doc(db, 'users', uid, 'collection', encodeURIComponent(change.key))
-    const winner = await runTransaction(db, async (transaction) => {
-      const snapshot = await transaction.get(document)
-      const remote = snapshot.exists() ? parseCloudChange(uid, snapshot.data()) : null
-      if (remote && !preferLocalChange(change, remote)) return remote
-      transaction.set(document, cloudDocument(uid, change))
-      return change
+    const result = await runTransaction(db, async (transaction) => {
+      const [metaSnapshot, itemSnapshot] = await Promise.all([
+        transaction.get(revisionRef),
+        transaction.get(document),
+      ])
+      if (!metaSnapshot.exists()) {
+        throw new Error('O marcador de revisão da coleção desapareceu. Sincronize novamente.')
+      }
+      const currentRevision = parseRevisionRecord(uid, metaSnapshot.data()).revision
+      const remote = itemSnapshot.exists() ? parseCloudChange(uid, itemSnapshot.data()) : null
+      if (remote && !preferLocalChange(change, remote)) {
+        return { winner: remote, localWon: false }
+      }
+      const nextRevision = currentRevision + 1
+      transaction.set(document, { ...cloudDocument(uid, change), revision: nextRevision })
+      transaction.set(revisionRef, { ownerId: uid, revision: nextRevision })
+      return {
+        winner: { ...change, revision: nextRevision },
+        localWon: true,
+      }
     })
 
-    if (winner !== change) {
-      await this.applyRemote(winner)
-    } else {
+    let winnerRevision = result.winner.revision
+    if (result.localWon) {
       this.localEntries.set(change.key, change)
+    } else {
+      const winner = result.winner.revision === undefined
+        ? await this.ensureRemoteRevision(uid, result.winner)
+        : result.winner
+      await this.applyRemote(winner)
+      winnerRevision = winner.revision
     }
     await collectionService.clearSyncChange(change.key, change.updatedAt)
+    return winnerRevision
+  }
+
+  private enqueueRemoteChanges(uid: string, documents: DocumentData[]) {
+    const operation = this.remoteChangeQueue.then(() => this.handleRemoteChanges(uid, documents))
+    this.remoteChangeQueue = operation.catch((error: unknown) => this.reportError(error))
+    return operation
   }
 
   private async handleRemoteChanges(uid: string, documents: DocumentData[]) {
     if (this.uid !== uid) return
+    const pending = await collectionService.listSyncChanges()
+    pending.forEach((change) => this.localEntries.set(change.key, change))
+    let highestRevision = readRevisionCursor(uid) ?? 0
     for (const data of documents) {
       const remote = parseCloudChange(uid, data)
+      if (remote.revision === undefined) {
+        throw new Error('Uma atualização incremental chegou sem número de revisão.')
+      }
       const local = this.localEntries.get(remote.key)
       if (local && preferLocalChange(local, remote)) {
         await this.writeLocalChange(uid, local)
@@ -248,7 +435,10 @@ class CollectionSyncService {
         await this.applyRemote(remote)
         if (local) await collectionService.clearSyncChange(local.key, local.updatedAt)
       }
+      highestRevision = Math.max(highestRevision, remote.revision)
     }
+    if (this.uid !== uid) return
+    saveRevisionCursor(uid, highestRevision)
     this.statusCallback?.('synced', 'Coleção sincronizada.')
     this.collectionChanged?.()
   }
@@ -263,12 +453,17 @@ class CollectionSyncService {
     if (this.initialization) await this.initialization
     if (this.uid !== uid) return
     this.statusCallback?.('syncing', 'Enviando alterações da coleção...')
+    await this.flushChanges(uid)
+    this.statusCallback?.('synced', 'Coleção sincronizada.')
+  }
+
+  private async flushChanges(uid: string) {
     const changes = await collectionService.listSyncChanges()
     for (const change of changes) {
       if (this.uid !== uid) return
+      this.localEntries.set(change.key, change)
       await this.writeLocalChange(uid, change)
     }
-    this.statusCallback?.('synced', 'Coleção sincronizada.')
   }
 }
 

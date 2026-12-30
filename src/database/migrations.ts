@@ -1,4 +1,4 @@
-export const schemaVersion = 5
+export const schemaVersion = 7
 
 export const migrations = [
   `CREATE TABLE IF NOT EXISTS app_settings (
@@ -96,6 +96,18 @@ export const migrations = [
     ON collection_items(updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_collection_items_set
     ON collection_items(set_name)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_name
+    ON collection_items(name COLLATE NOCASE)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_rarity
+    ON collection_items(rarity COLLATE NOCASE)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_quantity
+    ON collection_items(quantity DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_condition
+    ON collection_items(condition)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_language
+    ON collection_items(language_code)`,
+  `CREATE INDEX IF NOT EXISTS idx_collection_items_category
+    ON collection_items(category)`,
   `CREATE TABLE IF NOT EXISTS collection_sync_outbox (
     item_key TEXT PRIMARY KEY,
     updated_at TEXT NOT NULL,

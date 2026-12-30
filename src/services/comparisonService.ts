@@ -57,4 +57,11 @@ export const comparisonService = {
   clear() {
     localStorage.removeItem(STORAGE_KEY)
   },
+
+  replace(cards: ComparisonCard[]) {
+    if (cards.length > MAX_COMPARISON_CARDS) {
+      throw new Error(`O comparador aceita ate ${MAX_COMPARISON_CARDS} cartas`)
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cards))
+  },
 }
