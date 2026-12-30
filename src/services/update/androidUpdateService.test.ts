@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkForAndroidUpdate } from './androidUpdateService'
+import { checkForAndroidUpdate, getCurrentAndroidVersion } from './androidUpdateService'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -24,6 +24,10 @@ function releaseResponse(versionCode: number, downloadUrl?: string): Partial<Res
 }
 
 describe('androidUpdateService', () => {
+  it('exposes the installed version for the Settings screen', () => {
+    expect(getCurrentAndroidVersion()).toEqual({ versionCode: 1, versionName: 'CardDex 1.0' })
+  })
+
   it('returns the official APK when a newer release is published', async () => {
     const fetchMock = vi.fn().mockResolvedValue(releaseResponse(1001))
     vi.stubGlobal('fetch', fetchMock)

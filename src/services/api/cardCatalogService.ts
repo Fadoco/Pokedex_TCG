@@ -1,5 +1,5 @@
 import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
-import { catalogLanguages, type CatalogLanguage } from '../../interfaces/catalogLanguage'
+import { catalogLanguages, isCatalogLanguage, type CatalogLanguage } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter, CatalogSyncResult } from './types'
 import { PokemonTcgAdapter } from './pokemonTcgAdapter'
 import { TcgDexAdapter } from './tcgdexAdapter'
@@ -8,6 +8,11 @@ import { databaseService } from '../../database/databaseService'
 const CACHE_PREFIX = 'pokedex:card-search:'
 const ETAG_PREFIX = 'pokedex:tcgdex-etag:'
 const CONTENT_LENGTH_PREFIX = 'pokedex:tcgdex-content-length:'
+
+export interface IllustrativeCardImage {
+  imageUrl: string
+  language: CatalogLanguage
+}
 
 interface CatalogStorage {
   searchCards(query: string, page: number, pageSize: number, language?: CatalogLanguage | 'all'): Promise<CardSearchResult>
@@ -178,6 +183,47 @@ export class CardCatalogService {
 
   getPrintings(source: CatalogCard['source'], id: string) {
     return this.storage.getPrintings?.(source, id) ?? Promise.resolve([])
+  }
+
+  async findIllustrativeImage(
+    source: CatalogCard['source'],
+    id: string,
+    originalLanguage: CatalogLanguage,
+    imageSize: 'small' | 'large' = 'small',
+  ): Promise<IllustrativeCardImage | null> {
+    if (source !== 'tcgdex') return null
+
+    const imageUrlFor = (card: CatalogCard) => imageSize === 'large'
+      ? card.imageLarge ?? card.imageSmall
+      : card.imageSmall ?? card.imageLarge
+    const printings = await this.getPrintings(source, id)
+    const localPrinting = printings.find((printing) => (
+      printing.language !== originalLanguage && Boolean(imageUrlFor(printing))
+    ))
+    const localImageUrl = localPrinting && imageUrlFor(localPrinting)
+    if (localPrinting && localImageUrl && isCatalogLanguage(localPrinting.language)) {
+      return {
+        imageUrl: localImageUrl,
+        language: localPrinting.language,
+      }
+    }
+
+    const errors: string[] = []
+    for (const { code } of catalogLanguages) {
+      if (code === originalLanguage) continue
+      try {
+        const card = await this.getCard(source, id, code)
+        const imageUrl = card && imageUrlFor(card)
+        if (card && imageUrl) return { imageUrl, language: code }
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : `Falha ao consultar o idioma ${code}`)
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`Não foi possível procurar imagens em outros idiomas. ${errors.join(' | ')}`)
+    }
+    return null
   }
 
   async getCard(source: CatalogCard['source'], id: string, language: CatalogLanguage = 'en'): Promise<CatalogCard | null> {

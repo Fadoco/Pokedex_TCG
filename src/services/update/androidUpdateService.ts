@@ -5,11 +5,19 @@ const releaseTagPrefix = 'carddex-build-'
 const apkAssetName = 'carddex.apk'
 const firstReleaseVersionCode = 1001
 const currentVersionCode = Number(import.meta.env.VITE_ANDROID_VERSION_CODE ?? '1')
+const currentVersionName = import.meta.env.VITE_ANDROID_VERSION_NAME?.trim() || '1.0'
 
 export interface AndroidUpdate {
   versionCode: number
   versionName: string
   downloadUrl: string
+}
+
+export function getCurrentAndroidVersion() {
+  return {
+    versionCode: currentVersionCode,
+    versionName: `CardDex ${currentVersionName}`,
+  }
 }
 
 export type AndroidUpdateCheck =

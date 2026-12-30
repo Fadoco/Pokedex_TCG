@@ -326,7 +326,7 @@ export function CardDetailPage() {
             <section className="detail-image-column">
               {customImageUrl || card.imageLarge ? (
                 <button className="detail-image-button" type="button" onClick={() => setImageOpen(true)} aria-label="Ampliar imagem da carta">
-                  <CardArtwork source={card.source} cardId={card.id} language={card.language} fallbackUrl={card.imageLarge} alt={card.name} />
+                  <CardArtwork source={card.source} cardId={card.id} language={card.language} fallbackUrl={card.imageLarge} imageSize="large" alt={card.name} />
                 </button>
               ) : (
                 <CardArtwork
@@ -334,6 +334,7 @@ export function CardDetailPage() {
                   cardId={card.id}
                   language={card.language}
                   fallbackUrl={card.imageLarge}
+                  imageSize="large"
                   alt={card.name}
                   placeholderClassName="detail-image-placeholder"
                 />

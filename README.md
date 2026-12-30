@@ -34,14 +34,14 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 - O botão de sincronização do catálogo só aparece quando falta algum idioma ou há uma revisão nova. A verificação acontece ao abrir o catálogo e, enquanto ele está aberto, a cada seis horas. Usa HEAD/ETag quando disponível; no acesso web direto à TCGdex, o navegador só consegue comparar o tamanho da lista, então uma alteração de mesmo tamanho pode não ser detectada até uma nova sincronização manual.
 - Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
 - Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
-- Catálogo e coleção virtualizam os itens montados no DOM; a coleção ainda carrega e filtra seus registros locais em memória.
+- Catálogo e coleção virtualizam os itens montados no DOM. A coleção também pagina os resultados do armazenamento local e carrega mais cartas ao rolar.
 - A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha ETags para verificações HEAD e sincronizações condicionais; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. Nos apps nativos, HEAD usa a ponte HTTP do Capacitor. No desenvolvimento web direto, o CORS da TCGdex não expõe o ETag.
 - O OCR usa o modelo inglês do Tesseract.js carregado na primeira leitura e precisa de rede para essa primeira carga. A foto é processada no dispositivo; nomes em alfabetos não latinos podem exigir digitação ou seleção manual.
-- Imagens ausentes na fonte podem ser substituídas pelo usuário no dispositivo.
+- Quando a impressão não tem imagem TCGdex, o app procura outra impressão da mesma carta em outros idiomas e mostra um aviso de imagem ilustrativa. Uma imagem personalizada local continua tendo prioridade.
 
 ## Persistência e compatibilidade
 
-A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria preservando os registros existentes.
+A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria e a versão 7 cria índices de consulta, preservando os registros existentes.
 
 ## Desenvolvimento
 
@@ -61,7 +61,7 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 
 ### Atualizações Android por APK
 
-- Cada push para `main` pode gerar um APK assinado e publicar uma nova GitHub Release. O app Android verifica releases ao iniciar e ao voltar para primeiro plano, no máximo a cada seis horas; também oferece verificação manual em Configurações. Não é uma notificação do sistema enquanto o app está fechado.
+- Cada push para `main` pode gerar um APK assinado e publicar uma nova GitHub Release. O app Android verifica releases ao iniciar e ao voltar para primeiro plano, no máximo a cada seis horas; também oferece verificação manual em Configurações, mostrando as versões instalada e disponível. Não é uma notificação do sistema enquanto o app está fechado.
 - Ao encontrar uma versão nova, o app abre o download no navegador. O Android exige que a pessoa confirme a instalação; o app não instala atualizações silenciosamente.
 - Inclua a pasta-fonte `android/` no repositório antes de ativar o workflow; os arquivos gerados de build, configuração local e chaves são ignorados.
 - Antes do primeiro push que execute o workflow, configure os segredos `CARDDEX_ANDROID_KEYSTORE_BASE64`, `CARDDEX_ANDROID_KEYSTORE_PASSWORD`, `CARDDEX_ANDROID_KEY_ALIAS` e `CARDDEX_ANDROID_KEY_PASSWORD` em **Settings → Secrets and variables → Actions**.

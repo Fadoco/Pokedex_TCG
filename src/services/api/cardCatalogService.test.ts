@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CardSearchResult } from '../../interfaces/card'
+import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
 import { catalogLanguages } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter } from './types'
 import { CardCatalogService } from './cardCatalogService'
@@ -27,6 +27,27 @@ function createStorage(count = 0) {
       source: 'tcgdex',
     } satisfies CardSearchResult),
     saveCards: vi.fn().mockResolvedValue(undefined),
+  }
+}
+
+function imageCard(language: string, image?: string): CatalogCard {
+  return {
+    id: 'base1-1',
+    name: `Alakazam ${language}`,
+    localNumber: '1',
+    language,
+    imageSmall: image,
+    imageLarge: image,
+    types: [],
+    source: 'tcgdex',
+    subtypes: [],
+    nationalPokedexNumbers: [],
+    evolvesTo: [],
+    abilities: [],
+    attacks: [],
+    weaknesses: [],
+    resistances: [],
+    raw: {},
   }
 }
 
@@ -344,5 +365,67 @@ describe('CardCatalogService', () => {
     expect(adapter.getCard).toHaveBeenCalledTimes(2)
     expect(adapter.getCard).toHaveBeenNthCalledWith(1, card.id, 'pt')
     expect(adapter.getCard).toHaveBeenNthCalledWith(2, card.id, 'en')
+  })
+
+  it('uses an available local printing as an illustrative image in another language', async () => {
+    const storage = {
+      ...createStorage(),
+      getPrintings: vi.fn().mockResolvedValue([{
+        ...imageCard('pt', 'https://cards.test/alakazam-pt-small.webp'),
+        imageLarge: 'https://cards.test/alakazam-pt-large.webp',
+      }]),
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+    }
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.findIllustrativeImage('tcgdex', 'base1-1', 'en')).resolves.toEqual({
+      imageUrl: 'https://cards.test/alakazam-pt-small.webp',
+      language: 'pt',
+    })
+    await expect(service.findIllustrativeImage('tcgdex', 'base1-1', 'en', 'large')).resolves.toEqual({
+      imageUrl: 'https://cards.test/alakazam-pt-large.webp',
+      language: 'pt',
+    })
+    expect(adapter.getCard).not.toHaveBeenCalled()
+  })
+
+  it('checks other TCGdex languages until it finds an image', async () => {
+    const storage = {
+      ...createStorage(),
+      getPrintings: vi.fn().mockResolvedValue([]),
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(async (_id, language) => language === 'fr'
+        ? {
+          ...imageCard('fr', 'https://cards.test/alakazam-fr-small.webp'),
+          imageLarge: 'https://cards.test/alakazam-fr-large.webp',
+        }
+        : null),
+    }
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.findIllustrativeImage('tcgdex', 'base1-1', 'en')).resolves.toEqual({
+      imageUrl: 'https://cards.test/alakazam-fr-small.webp',
+      language: 'fr',
+    })
+    expect(adapter.getCard).toHaveBeenNthCalledWith(1, 'base1-1', 'pt')
+    expect(adapter.getCard).toHaveBeenNthCalledWith(2, 'base1-1', 'fr')
+  })
+
+  it('does not search for alternate language images outside TCGdex', async () => {
+    const storage = {
+      ...createStorage(),
+      getPrintings: vi.fn(),
+    }
+    const service = new CardCatalogService([], storage)
+
+    await expect(service.findIllustrativeImage('pokemon-tcg', 'base1-1', 'en')).resolves.toBeNull()
+    expect(storage.getPrintings).not.toHaveBeenCalled()
   })
 })

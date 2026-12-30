@@ -71,6 +71,7 @@ jobs:
           echo "CARDDEX_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
           echo "CARDDEX_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
           echo "VITE_ANDROID_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "VITE_ANDROID_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: npm ci

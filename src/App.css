@@ -188,6 +188,96 @@
   background: #ffffff;
 }
 
+.card-artwork--illustrative {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+.card-artwork--illustrative img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+.card-artwork-notice {
+  position: absolute;
+  right: 0;
+  top: 0;
+  left: 0;
+  padding: 4px 5px;
+  color: #fff;
+  background: rgba(10, 12, 17, 0.84);
+  font-size: 0.5625rem;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.catalog-card > .card-artwork--illustrative,
+.album-card-art > .card-artwork--illustrative,
+.dashboard-card-strip > button > .card-artwork--illustrative,
+.shared-card-tile > .card-artwork--illustrative {
+  width: 100%;
+  aspect-ratio: 5 / 7;
+}
+
+.detail-image-button > .card-artwork--illustrative {
+  width: 100%;
+  max-height: 620px;
+  aspect-ratio: 5 / 7;
+  border-radius: 18px;
+}
+
+.card-artwork--illustrative img {
+  height: 100%;
+  object-fit: cover;
+}
+
+.favorite-card-main > .card-artwork--illustrative {
+  width: 52px;
+  height: 72px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+}
+
+.discover-favorite-strip button > .card-artwork--illustrative {
+  width: 95px;
+  height: 132px;
+  border-radius: 8px;
+}
+
+.scanner-result-card > .card-artwork--illustrative {
+  width: 48px;
+  height: 66px;
+  flex: 0 0 auto;
+  border-radius: 5px;
+}
+
+.dashboard-top-values > button > .card-artwork--illustrative {
+  width: 42px;
+  height: 58px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+}
+
+.compare-column > .card-artwork--illustrative {
+  width: min(100%, 190px);
+  aspect-ratio: 5 / 7;
+  margin: 0 auto 10px;
+  border-radius: 10px;
+  background: #0d1016;
+}
+
+.compare-column > .card-artwork--illustrative img {
+  object-fit: contain;
+}
+
+.shared-card-tile > .card-artwork--illustrative {
+  background: var(--carddex-raised);
+}
+
 .catalog-card img {
   display: block;
   width: 100%;

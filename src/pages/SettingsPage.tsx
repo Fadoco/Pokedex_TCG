@@ -25,6 +25,7 @@ import { adminService } from '../services/firebase/adminService'
 import { fullBackupService } from '../services/fullBackupService'
 import {
   checkForAndroidUpdate,
+  getCurrentAndroidVersion,
   openAndroidUpdateDownload,
   type AndroidUpdate,
 } from '../services/update/androidUpdateService'
@@ -51,6 +52,7 @@ export function SettingsPage() {
   const setCatalogLanguage = useAppStore((state) => state.setCatalogLanguage)
   const navigate = useNavigate()
   const isAndroidNative = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
+  const currentAndroidVersion = getCurrentAndroidVersion()
   const collectionQuery = useQuery({
     queryKey: ['user-collection'],
     queryFn: () => collectionService.list(),
@@ -209,12 +211,17 @@ export function SettingsPage() {
               </IonItem>
               <div slot="content" className="settings-accordion-content">
                 <p className="source-note">O CardDex verifica novas versões publicadas no GitHub. O Android sempre pedirá confirmação para instalar o APK.</p>
+                <p className="source-note" role="status">
+                  Versão instalada: {currentAndroidVersion.versionName} (código {currentAndroidVersion.versionCode}).
+                </p>
                 <IonButton expand="block" fill="outline" disabled={isCheckingUpdate} onClick={() => void checkAndroidUpdate()}>
                   {isCheckingUpdate ? 'Verificando...' : 'Verificar atualizações'}
                 </IonButton>
                 {androidUpdate && (
                   <>
-                    <p className="success-note">{androidUpdate.versionName} está disponível.</p>
+                    <p className="success-note">
+                      {androidUpdate.versionName} (código {androidUpdate.versionCode}) está disponível.
+                    </p>
                     <IonButton expand="block" onClick={() => void downloadAndroidUpdate()}>
                       {migrationRequired ? 'Baixar APK oficial para migração' : 'Baixar atualização'}
                     </IonButton>
