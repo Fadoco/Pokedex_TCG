@@ -8,7 +8,7 @@ const currentVersionCode = Number(import.meta.env.VITE_ANDROID_VERSION_CODE ?? '
 const currentVersionName = import.meta.env.VITE_ANDROID_VERSION_NAME?.trim() || '1.0'
 
 interface AndroidApkUpdaterPlugin {
-  downloadAndInstall(options: { url: string; versionCode: number }): Promise<void>
+  downloadAndInstall(options: { url: string; versionCode: number; sha256: string }): Promise<void>
 }
 
 const androidApkUpdater = registerPlugin<AndroidApkUpdaterPlugin>('AndroidApkUpdater')
@@ -17,6 +17,7 @@ export interface AndroidUpdate {
   versionCode: number
   versionName: string
   downloadUrl: string
+  sha256: string
 }
 
 export function getCurrentAndroidVersion() {
@@ -78,6 +79,9 @@ export async function checkForAndroidUpdate(installedVersionCode = currentVersio
   if (!isRecord(apkAsset) || typeof apkAsset.browser_download_url !== 'string') {
     throw new Error('O APK não está disponível na publicação mais recente.')
   }
+  if (typeof apkAsset.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(apkAsset.digest)) {
+    throw new Error('A publicação não informa um SHA-256 válido para o APK oficial.')
+  }
 
   const expectedDownloadUrl = `https://github.com/Fadoco/Pokedex_TCG/releases/download/${tagName}/${apkAssetName}`
   if (apkAsset.browser_download_url !== expectedDownloadUrl) {
@@ -89,7 +93,12 @@ export async function checkForAndroidUpdate(installedVersionCode = currentVersio
     : `CardDex ${versionCode}`
   if (versionCode <= installedVersionCode) return { status: 'current' }
 
-  const update = { versionCode, versionName, downloadUrl: expectedDownloadUrl }
+  const update = {
+    versionCode,
+    versionName,
+    downloadUrl: expectedDownloadUrl,
+    sha256: apkAsset.digest.slice('sha256:'.length).toLowerCase(),
+  }
   return installedVersionCode < firstReleaseVersionCode
     ? { status: 'migration-required', update }
     : { status: 'available', update }
@@ -111,6 +120,9 @@ export async function downloadAndInstallAndroidUpdate(update: AndroidUpdate): Pr
   if (!Number.isSafeInteger(update.versionCode) || update.versionCode < 1) {
     throw new Error('O código da atualização é inválido.')
   }
+  if (!/^[a-f0-9]{64}$/i.test(update.sha256)) {
+    throw new Error('O SHA-256 do APK oficial é inválido.')
+  }
 
   const expectedUrl = `https://github.com/Fadoco/Pokedex_TCG/releases/download/${releaseTagPrefix}${update.versionCode}/${apkAssetName}`
   if (update.downloadUrl !== expectedUrl) {
@@ -120,5 +132,6 @@ export async function downloadAndInstallAndroidUpdate(update: AndroidUpdate): Pr
   await androidApkUpdater.downloadAndInstall({
     url: update.downloadUrl,
     versionCode: update.versionCode,
+    sha256: update.sha256.toLowerCase(),
   })
 }

@@ -7,6 +7,7 @@ import { comparisonService } from '../services/comparisonService'
 
 const discoveryActions = [
   { title: 'Identificar uma carta', copy: 'Use a câmera ou escolha uma foto para procurar pelo texto impresso.', href: '/scan', icon: '⌕' },
+  { title: 'Lista de desejos', copy: 'Acompanhe cartas faltantes por expansão e idioma.', href: '/wishlist', icon: '☆' },
   { title: 'Comparar cartas', copy: 'Compare atributos de até três cartas salvas no comparador.', href: '/compare', icon: '⇄' },
   { title: 'Abrir favoritos', copy: 'Volte rapidamente às cartas que você marcou.', href: '/favorites', icon: '♡' },
 ]

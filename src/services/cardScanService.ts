@@ -7,6 +7,16 @@ export interface ScanTerms {
   collectorNumber?: string
 }
 
+export interface CardImageRecognition {
+  text?: string
+  error?: string
+}
+
+type OcrProgress = (status: string, progress: number) => void
+type BatchOcrProgress = (index: number, total: number, status: string, progress: number) => void
+
+export const maxCardImageBatchSize = 20
+
 function normalizeOcrDigits(value: string) {
   return value
     .replace(/[OQD]/gi, '0')
@@ -53,11 +63,35 @@ export async function searchScannedCard(
 
 export async function recognizeCardImage(
   file: File,
-  onProgress?: (status: string, progress: number) => void,
+  onProgress?: OcrProgress,
 ): Promise<string> {
+  validateImageFile(file)
+  const { worker, psm } = await createOcrWorker(onProgress)
+  try {
+    return await recognizeWithWorker(file, worker, psm)
+  } finally {
+    await worker.terminate()
+  }
+}
+
+function validateImageFile(file: File) {
   if (!file.type.startsWith('image/')) throw new Error('Selecione uma foto ou imagem de carta')
   if (file.size > 10 * 1024 * 1024) throw new Error('A imagem deve ter no maximo 10 MB')
+}
 
+async function createOcrWorker(onProgress?: OcrProgress) {
+  const { createWorker, OEM, PSM } = await import('tesseract.js')
+  const worker = await createWorker('eng', OEM.LSTM_ONLY, {
+    logger: ({ status, progress }) => onProgress?.(status, progress),
+  })
+  return { worker, psm: PSM }
+}
+
+async function recognizeWithWorker(
+  file: File,
+  worker: Awaited<ReturnType<typeof createOcrWorker>>['worker'],
+  psm: Awaited<ReturnType<typeof createOcrWorker>>['psm'],
+) {
   const image = typeof createImageBitmap === 'function' ? await createImageBitmap(file) : undefined
   let ocrImage: File | HTMLCanvasElement = file
   if (image) {
@@ -77,23 +111,59 @@ export async function recognizeCardImage(
     ocrImage = canvas
   }
 
-  const { createWorker, OEM, PSM } = await import('tesseract.js')
-  const worker = await createWorker('eng', OEM.LSTM_ONLY, {
-    logger: ({ status, progress }) => onProgress?.(status, progress),
+  await worker.setParameters({
+    preserve_interword_spaces: '1',
+    user_defined_dpi: '300',
+    tessedit_pageseg_mode: psm.AUTO,
+  })
+  const firstPass = (await worker.recognize(ocrImage)).data.text.trim()
+  const firstTerms = extractCardSearchTerms(firstPass)
+  if (firstTerms.query && firstTerms.collectorNumber) return firstPass
+
+  await worker.setParameters({ tessedit_pageseg_mode: psm.SPARSE_TEXT })
+  const secondPass = (await worker.recognize(file)).data.text.trim()
+  return [firstPass, secondPass].filter(Boolean).join('\n')
+}
+
+export async function recognizeCardImages(
+  files: File[],
+  onProgress?: BatchOcrProgress,
+): Promise<CardImageRecognition[]> {
+  if (files.length > maxCardImageBatchSize) {
+    throw new Error(`Selecione no máximo ${maxCardImageBatchSize} imagens por lote`)
+  }
+  if (files.length === 0) return []
+
+  const results: CardImageRecognition[] = new Array(files.length)
+  const validFiles: Array<{ file: File; index: number }> = []
+  for (const [index, file] of files.entries()) {
+    try {
+      validateImageFile(file)
+      validFiles.push({ file, index })
+    } catch (error) {
+      results[index] = {
+        error: error instanceof Error ? error.message : 'Falha ao validar esta imagem',
+      }
+    }
+  }
+  if (validFiles.length === 0) return results
+
+  let activeIndex = validFiles[0].index
+  const { worker, psm } = await createOcrWorker((status, progress) => {
+    onProgress?.(activeIndex, files.length, status, progress)
   })
   try {
-    await worker.setParameters({
-      preserve_interword_spaces: '1',
-      user_defined_dpi: '300',
-      tessedit_pageseg_mode: PSM.AUTO,
-    })
-    const firstPass = (await worker.recognize(ocrImage)).data.text.trim()
-    const firstTerms = extractCardSearchTerms(firstPass)
-    if (firstTerms.query && firstTerms.collectorNumber) return firstPass
-
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT })
-    const secondPass = (await worker.recognize(file)).data.text.trim()
-    return [firstPass, secondPass].filter(Boolean).join('\n')
+    for (const { file, index } of validFiles) {
+      activeIndex = index
+      try {
+        results[index] = { text: await recognizeWithWorker(file, worker, psm) }
+      } catch (error) {
+        results[index] = {
+          error: error instanceof Error ? error.message : 'Falha ao processar esta imagem',
+        }
+      }
+    }
+    return results
   } finally {
     await worker.terminate()
   }

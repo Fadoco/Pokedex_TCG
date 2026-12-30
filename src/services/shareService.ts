@@ -2,6 +2,7 @@ import type { CollectorProfile } from '../interfaces/collector'
 import type { UserCollectionItem } from '../interfaces/collection'
 import type { CatalogCard } from '../interfaces/card'
 import type { ShareSnapshot, SharedCard } from '../interfaces/share'
+import { createTradeCards, type TradeQuantities } from './tradeListService'
 
 function toBase64Url(value: string) {
   const bytes = new TextEncoder().encode(value)
@@ -78,6 +79,7 @@ function isSharedCard(value: unknown): value is SharedCard {
 
 export function isShareSnapshot(value: unknown): value is ShareSnapshot {
   if (!isRecord(value) || value.version !== 1 || typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt))) return false
+  if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 100)) return false
   if (value.collection !== undefined && (!Array.isArray(value.collection) || value.collection.length > 500
     || !value.collection.every(isSharedCard))) return false
   if (value.card !== undefined && !isSharedCard(value.card)) return false
@@ -144,6 +146,17 @@ export const shareService = {
 
   createCardSnapshot(card: CatalogCard): ShareSnapshot {
     return { version: 1, createdAt: new Date().toISOString(), card: cardFromCatalog(card) }
+  },
+
+  createTradeSnapshot(items: UserCollectionItem[], quantities: TradeQuantities): ShareSnapshot {
+    const collection = createTradeCards(items, quantities)
+    if (collection.length === 0) throw new Error('Marque ao menos uma cópia extra como disponível para troca')
+    return {
+      version: 1,
+      createdAt: new Date().toISOString(),
+      title: 'Lista de trocas',
+      collection,
+    }
   },
 
   createLink(snapshot: ShareSnapshot) {

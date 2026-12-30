@@ -18,6 +18,7 @@ import {
 import { cloudShareService, type CloudShare } from '../services/firebase/cloudShareService'
 import { friendService, type FriendRequest } from '../services/firebase/friendService'
 import { personalDataSyncService } from '../services/firebase/personalDataSyncService'
+import { collectionService } from '../services/collectionService'
 
 const syncPreferenceKey = (uid: string) => `pokedex:cloud-sync:enabled:${uid}`
 const personalSyncPreferenceKey = (uid: string) => `pokedex:cloud-data-sync:enabled:${uid}`
@@ -28,6 +29,15 @@ function messageFrom(error: unknown) {
 
 function shortUid(uid: string) {
   return `${uid.slice(0, 7)}…${uid.slice(-4)}`
+}
+
+function syncTimestampKey(uid: string, scope: 'collection' | 'personal') {
+  return `carddex:cloud-sync:last-success:${uid}:${scope}`
+}
+
+function formatSyncTime(value: string) {
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString('pt-BR') : 'Ainda não registrada neste dispositivo'
 }
 
 export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User | null) => void }) {
@@ -46,11 +56,25 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
   const [personalSyncEnabled, setPersonalSyncEnabled] = useState(false)
   const [personalSyncStatus, setPersonalSyncStatus] = useState<CloudSyncStatus>('idle')
   const [personalSyncMessage, setPersonalSyncMessage] = useState('')
+  const [lastCollectionSync, setLastCollectionSync] = useState('')
+  const [lastPersonalSync, setLastPersonalSync] = useState('')
+  const [pendingCollectionChanges, setPendingCollectionChanges] = useState<number | null>(null)
+  const [pendingChangesError, setPendingChangesError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [showSyncConsent, setShowSyncConsent] = useState(false)
   const [showPersonalSyncConsent, setShowPersonalSyncConsent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+
+  const refreshPendingChanges = useCallback(async () => {
+    try {
+      const changes = await collectionService.listSyncChanges()
+      setPendingCollectionChanges(changes.length)
+      setPendingChangesError(null)
+    } catch (caught) {
+      setPendingChangesError(caught instanceof Error ? caught.message : 'Não foi possível consultar a fila local.')
+    }
+  }, [])
 
   const loadAccountData = useCallback(async (account: User) => {
     if (!account.emailVerified) return
@@ -79,6 +103,10 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     setPersonalSyncEnabled(nextUser
       ? localStorage.getItem(personalSyncPreferenceKey(nextUser.uid)) === 'true'
       : false)
+    setLastCollectionSync(nextUser ? localStorage.getItem(syncTimestampKey(nextUser.uid, 'collection')) ?? '' : '')
+    setLastPersonalSync(nextUser ? localStorage.getItem(syncTimestampKey(nextUser.uid, 'personal')) ?? '' : '')
+    setPendingCollectionChanges(nextUser ? null : 0)
+    setPendingChangesError(null)
     setMyInviteCode('')
     setRequests([])
     setFriends([])
@@ -91,7 +119,8 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
     setError(null)
     setMessage(null)
     if (nextUser?.emailVerified) void loadAccountData(nextUser)
-  }, [loadAccountData, onUserChange])
+    if (nextUser) void refreshPendingChanges()
+  }, [loadAccountData, onUserChange, refreshPendingChanges])
 
   const handleAuthError = useCallback((caught: Error) => {
     setError(caught.message)
@@ -105,19 +134,33 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
 
   useEffect(() => {
     const handleStatus = (event: Event) => {
-      const detail = (event as CustomEvent<{ scope?: string; status: CloudSyncStatus; message?: string }>).detail
+      const detail = (event as CustomEvent<{ scope?: string; status: CloudSyncStatus; message?: string; uid?: string }>).detail
       if (!detail) return
       if (detail.scope === 'personal') {
         setPersonalSyncStatus(detail.status)
         setPersonalSyncMessage(detail.message ?? '')
+        if (detail.status === 'synced' && user && detail.uid === user.uid) {
+          const savedAt = localStorage.getItem(syncTimestampKey(user.uid, 'personal')) ?? ''
+          setLastPersonalSync(savedAt)
+        }
       } else {
         setSyncStatus(detail.status)
         setSyncMessage(detail.message ?? '')
+        if (detail.status === 'synced' && user && detail.uid === user.uid) {
+          const savedAt = localStorage.getItem(syncTimestampKey(user.uid, 'collection')) ?? ''
+          setLastCollectionSync(savedAt)
+        }
+        void refreshPendingChanges()
       }
     }
+    const handleCollectionChange = () => { void refreshPendingChanges() }
     window.addEventListener('pokedex:cloud-sync-status', handleStatus)
-    return () => window.removeEventListener('pokedex:cloud-sync-status', handleStatus)
-  }, [])
+    window.addEventListener('pokedex:collection-changed', handleCollectionChange)
+    return () => {
+      window.removeEventListener('pokedex:cloud-sync-status', handleStatus)
+      window.removeEventListener('pokedex:collection-changed', handleCollectionChange)
+    }
+  }, [refreshPendingChanges, user])
 
   useEffect(() => {
     if (!user?.emailVerified) return
@@ -324,6 +367,13 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                       {syncStatus === 'syncing' && <IonSpinner name="dots" />}
                       {syncMessage || (syncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
                     </p>
+                    <div className="sync-health-details">
+                      <span>Última sincronização: {formatSyncTime(lastCollectionSync)}</span>
+                      <span>
+                        Alterações pendentes na coleção: {pendingCollectionChanges === null ? 'consultando…' : pendingCollectionChanges}
+                      </span>
+                      {pendingChangesError && <span className="form-error">{pendingChangesError}</span>}
+                    </div>
                     <IonButton
                       expand="block"
                       size="small"
@@ -358,6 +408,9 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                     <p className={personalSyncStatus === 'error' ? 'form-error' : 'source-note'} role={personalSyncStatus === 'error' ? 'alert' : 'status'}>
                       {personalSyncStatus === 'syncing' && <IonSpinner name="dots" />}
                       {personalSyncMessage || (personalSyncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
+                    </p>
+                    <p className="sync-health-details">
+                      Última sincronização: {formatSyncTime(lastPersonalSync)}
                     </p>
                     <IonButton
                       expand="block"

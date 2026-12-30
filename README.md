@@ -6,14 +6,18 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 
 - Catálogo TCGdex multilíngue; impressões são agrupadas somente quando a fonte e o identificador original coincidem exatamente.
 - Pesquisa no catálogo local sincronizado e busca online; os idiomas são baixados sob demanda.
+- Gerenciador de catálogos offline em Configurações, com cartas e expansões por idioma e remoção seletiva sem apagar sua coleção pessoal.
 - Identificação pela foto com OCR local, melhoria de contraste e segunda tentativa para textos dispersos; revise o texto reconhecido antes de abrir o resultado.
 - Dashboard de colecionador e navegação inferior: Início, Catálogo, Coleção, Descobrir e Perfil.
 - Álbum com visualizações em grade grande, grade compacta, lista e álbum; pesquisa, filtros, ordenação e agrupamento por coleção, idioma ou categoria.
-- Dados de posse, categorias, favoritos, comparação de cartas, edição e remoção confirmada.
+- Dados de posse, categorias, favoritos, lista de desejos e checklist de faltantes por expansão/idioma, comparação de cartas, edição e remoção confirmada.
+- Estatísticas de conclusão por expansão e idioma, calculadas com as cartas do catálogo baixadas neste dispositivo.
+- Marcação de cópias extras para troca e compartilhamento de uma lista sem preço pago, observações ou local de armazenamento.
+- Leitura em lote de até 20 imagens no scanner; cada resultado deve ser revisado antes de ser adicionado à coleção.
 - Perfil local com imagem, capa e controles de visibilidade.
 - Conta opcional Firebase com email verificado, convites aleatórios para amigos e gerenciamento de links revogáveis.
 - Sincronização da coleção com consentimento explícito; sem conta, a coleção continua local e offline.
-- Exportação CSV e backup completo local ZIP (coleção, alterações pendentes de sincronização, perfil, favoritos, comparador, preferências e imagens), mantendo a importação dos backups JSON v1 da coleção.
+- Exportação CSV e backup completo local ZIP (coleção, alterações pendentes de sincronização, perfil, favoritos, lista de desejos, quantidades de troca, comparador, preferências e imagens), mantendo a importação dos backups JSON v1 da coleção.
 - Preços e histórico observados de fontes identificadas; valores e moedas permanecem separados. O total investido é calculado com base nos valores informados pelo colecionador.
 - Compartilhamento por snapshot hospedado, com informações pessoais controladas pelas opções de visibilidade e validade de 30 dias.
 - Tema claro/escuro, imagens sob demanda e carregamento progressivo.
@@ -23,25 +27,27 @@ Album digital de colecionismo Pokémon TCG feito com React, TypeScript, Ionic e 
 - A coleção e o catálogo usam IndexedDB na web e SQLite em Android/iOS. Perfil, favoritos e preferências continuam locais por padrão; cada sincronização em nuvem exige ativação separada e consentimento explícito.
 - A sincronização da coleção começa desligada. Ativá-la envia nomes, idioma, quantidade, conservação, acabamento, datas, valor/moeda pagos, local e observações para o Firebase; somente a conta autenticada pode ler esses dados. Desativar interrompe novas sincronizações, mas não apaga a cópia já enviada.
 - A sincronização pessoal também começa desligada e pode enviar perfil, favoritos e tema/idioma para documentos privados do Firestore. Fotos de perfil/capa e arquivos de imagens personalizadas ainda permanecem locais até configurar um provedor de armazenamento de arquivos; favoritos têm limite atual de 1.000 itens por conta.
+- Wishlist e quantidades marcadas para troca permanecem locais e não são sincronizadas entre dispositivos. Elas entram no backup ZIP completo v4; importar backups v2/v3 continua compatível.
 - A sincronização da coleção e a sincronização pessoal exigem consentimentos separados. Publique as regras do Firestore deste workspace antes de ativar a sincronização pessoal; desativar a sincronização não apaga automaticamente cópias da nuvem.
-- O backup ZIP guarda dados e imagens locais sem criptografia; mantenha o arquivo protegido. Restaurar o ZIP mescla a coleção existente e repõe perfil, favoritos, comparador, preferências, fila pendente de sincronização e mídias. Os backups completos ZIP v2 anteriores e os backups JSON v1 da coleção continuam aceitos.
+- O backup ZIP guarda dados e imagens locais sem criptografia; mantenha o arquivo protegido. Restaurar o ZIP mescla a coleção existente e repõe perfil, favoritos, lista de desejos, quantidades de troca, comparador, preferências, fila pendente de sincronização e mídias. Os backups completos ZIP v2/v3 anteriores e os backups JSON v1 da coleção continuam aceitos.
 - O histórico de preços fica como cache local e não entra no backup; ele pode precisar ser consultado novamente, conforme a disponibilidade da fonte.
 - A sincronização inicial mescla por carta usando a atualização mais recente; depois envia alterações em uma fila local e propaga exclusões por tombstones. O catálogo TCG nunca é enviado à conta.
 - A primeira sincronização completa cria revisões monotônicas por usuário e atualiza documentos antigos; nas próximas sessões, consulta só as revisões posteriores ao cursor local. Publique `firestore.rules` antes da nova versão: versões antigas do app não incluem a revisão e deixarão de gravar na nuvem até serem atualizadas.
 - Amigos são adicionados por código aleatório de convite e precisam aceitar o pedido; emails não são pesquisáveis.
 - Links de perfil usam snapshots no Firestore, expiram em 30 dias e podem ser revogados pelo dono. A revogação bloqueia novos acessos pelo link, mas não remove cópias que alguém já salvou.
+- A lista de trocas compartilha apenas cópias extras selecionadas e pode criar link revogável de 30 dias com conta confirmada; no site público sem conta, usa link direto público sem revogação. A tela de conta exibe a última sincronização neste dispositivo e a quantidade de alterações pendentes da coleção; falhas de conexão, sessão, regras/índices e limites do Firebase recebem orientações específicas. Perfil e preferências não têm fila local contável.
 - O agrupamento multilíngue é conservador para evitar unir cartas diferentes. A pesquisa considera os idiomas disponíveis localmente; sincronizar outros idiomas pode consumir rede e armazenamento.
 - O botão de sincronização do catálogo só aparece quando falta algum idioma ou há uma revisão nova. A verificação acontece ao abrir o catálogo e, enquanto ele está aberto, a cada seis horas. Usa HEAD/ETag quando disponível; no acesso web direto à TCGdex, o navegador só consegue comparar o tamanho da lista, então uma alteração de mesmo tamanho pode não ser detectada até uma nova sincronização manual.
 - Links antigos com snapshots no próprio URL continuam compatíveis. Links novos de perfil são revogáveis; links de carta continuam snapshots incorporados no URL.
 - Não há tarefa semanal de preços em segundo plano. A API TCGdex documenta os dados de cartas, sem endpoint de preços; o exemplo da Pokémon TCG API inclui preços TCGplayer, mas a amostra documentada é antiga e não garante atualização semanal. A documentação da TCGplayer informa que não está concedendo novas chaves de API. Não automatize preços sem provedor acessível, licença/termos aprovados e data de atualização confiável.
-- Catálogo e coleção virtualizam os itens montados no DOM. A coleção também pagina os resultados do armazenamento local e carrega mais cartas ao rolar.
+- Catálogo e coleção virtualizam os itens montados no DOM. A coleção busca páginas por cursor no armazenamento local, para no próximo bloco e agrega os totais sem montar todas as cartas na memória.
 - A sincronização local evita gravações idênticas. Em Cloudflare Pages, um proxy same-origin encaminha ETags para verificações HEAD e sincronizações condicionais; se mudou, a fonte ainda retorna a lista completa, não um delta por carta. Nos apps nativos, HEAD usa a ponte HTTP do Capacitor. No desenvolvimento web direto, o CORS da TCGdex não expõe o ETag.
 - O OCR usa o modelo inglês do Tesseract.js carregado na primeira leitura e precisa de rede para essa primeira carga. A foto é processada no dispositivo; nomes em alfabetos não latinos podem exigir digitação ou seleção manual.
 - Quando a impressão não tem imagem TCGdex, o app procura outra impressão da mesma carta em outros idiomas e mostra um aviso de imagem ilustrativa. Uma imagem personalizada local continua tendo prioridade.
 
 ## Persistência e compatibilidade
 
-A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria e a versão 7 cria índices de consulta, preservando os registros existentes.
+A coleção migra os registros legados do `localStorage` para o banco local antes de remover a cópia antiga. Backups JSON versão 1 continuam aceitos. A migração SQLite adiciona a tabela de coleção sem remover a tabela legada; a versão 6 adiciona o campo de categoria e a versão 7 cria índices de consulta, preservando os registros existentes. O IndexedDB versão 10 adiciona índices de ordenação para a paginação por cursor, sem apagar os dados já armazenados.
 
 ## Desenvolvimento
 
@@ -53,6 +59,7 @@ O build de produção mantém as páginas sob demanda e usa a divisão padrão d
 npm install
 npm run dev
 npm run test
+npm run test:firestore-rules
 npm run lint
 npm run build
 ```
@@ -62,7 +69,7 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 ### Atualizações Android por APK
 
 - Cada push para `main` pode gerar um APK assinado e publicar uma nova GitHub Release. O app Android verifica releases ao iniciar e ao voltar para primeiro plano, no máximo a cada seis horas; também oferece verificação manual em Configurações, mostrando as versões instalada e disponível. Não é uma notificação do sistema enquanto o app está fechado.
-- Ao encontrar uma versão nova, a pessoa pode iniciar o download do APK oficial dentro do app; o CardDex valida o pacote e a versão e abre o instalador do Android, que exige confirmação. Na primeira vez, o Android também pode pedir autorização para instalar apps baixados pelo CardDex. O app não instala atualizações silenciosamente. Na migração única de uma build de teste, o APK continua sendo baixado fora do armazenamento privado do app para não ser apagado ao desinstalar a build antiga.
+- Nas atualizações oficiais, a pessoa pode iniciar o download do APK dentro do app; o CardDex confere o SHA-256 publicado pelo GitHub, o pacote e a versão antes de abrir o instalador do Android, que exige confirmação. Na primeira vez, o Android também pode pedir autorização para instalar apps baixados pelo CardDex. O app não instala atualizações silenciosamente. Na migração única de uma build de teste, o APK abre no navegador para sobreviver à desinstalação; o instalador do Android confere a assinatura do pacote.
 - Inclua a pasta-fonte `android/` no repositório antes de ativar o workflow; os arquivos gerados de build, configuração local e chaves são ignorados.
 - Antes do primeiro push que execute o workflow, configure os segredos `CARDDEX_ANDROID_KEYSTORE_BASE64`, `CARDDEX_ANDROID_KEYSTORE_PASSWORD`, `CARDDEX_ANDROID_KEY_ALIAS` e `CARDDEX_ANDROID_KEY_PASSWORD` em **Settings → Secrets and variables → Actions**.
 - Gere uma chave de assinatura própria fora do repositório, guarde uma cópia segura e não a perca:
@@ -78,6 +85,8 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 - Esse canal direto é para Android. No iOS, as atualizações devem ser distribuídas pela App Store.
 
 ### Firebase e Cloudflare Pages
+
+Execute `npm run test:firestore-rules` para validar as regras e o isolamento entre contas no Firebase Emulator local; isso não publica regras nem altera dados do Firebase real.
 
 1. Crie um projeto Firebase, ative Authentication com email/senha e crie o banco Cloud Firestore.
 2. Copie `.env.example` para `.env.local` e preencha as quatro variáveis `VITE_FIREBASE_*` com a configuração pública do app web Firebase. Elas não são chaves de administrador; restrinja a API key aos domínios usados. Nunca coloque uma service-account key no app.

@@ -27,6 +27,7 @@ import { comparisonService } from '../services/comparisonService'
 import { cardImageService } from '../services/cardImageService'
 import { priceHistoryService } from '../services/priceHistoryService'
 import { favoritesService } from '../services/favoritesService'
+import { wishlistService } from '../services/wishlistService'
 import { CardArtwork } from '../components/CardArtwork'
 import { catalogLanguages, isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { shareService } from '../services/shareService'
@@ -185,6 +186,7 @@ export function CardDetailPage() {
   })
 
   const card = detailQuery.data
+  const collectionKey = card ? collectionService.getKey(card.source, card.id, card.language) : ''
   const printingsQuery = useQuery({
     queryKey: ['card-printings', source, id],
     queryFn: () => cardCatalogService.getPrintings(source, id),
@@ -209,6 +211,10 @@ export function CardDetailPage() {
   const favoritesQuery = useQuery({
     queryKey: ['favorites'],
     queryFn: () => favoritesService.list(),
+  })
+  const wishlistQuery = useQuery({
+    queryKey: ['wishlist'],
+    queryFn: () => wishlistService.list(),
   })
   const addCollectionMutation = useMutation({
     mutationFn: async () => {
@@ -235,6 +241,8 @@ export function CardDetailPage() {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['user-collection'] })
+      await queryClient.invalidateQueries({ queryKey: ['user-collection-page'] })
+      await queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] })
       setCollectionOpen(false)
     },
   })
@@ -269,12 +277,20 @@ export function CardDetailPage() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
   })
-  const collectionKey = card ? collectionService.getKey(card.source, card.id, card.language) : ''
+  const wishlistMutation = useMutation({
+    mutationFn: async () => {
+      if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
+      const current = wishlistQuery.data?.find((item) => item.key === collectionKey)
+      return current ? wishlistService.remove(current.key) : wishlistService.add(card)
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['wishlist'] }),
+  })
   const isInCollection = collectionQuery.data?.some((item) => item.key === collectionKey) ?? false
   const isCompared = comparisonQuery.data?.some((item) => (
     item.source === card?.source && item.id === card?.id && (item.language ?? 'en') === card?.language
   )) ?? false
   const isFavorite = favoritesQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
+  const isWishlisted = wishlistQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
   const customImageUrl = imageQuery.data
   const openCollectionForm = () => {
     const existing = collectionQuery.data?.find((item) => item.key === collectionKey)
@@ -379,6 +395,15 @@ export function CardDetailPage() {
                 {isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
               </IonButton>
               {favoriteMutation.isError && <p className="form-error">{favoriteMutation.error.message}</p>}
+              <IonButton
+                expand="block"
+                fill="outline"
+                disabled={wishlistMutation.isPending}
+                onClick={() => wishlistMutation.mutate()}
+              >
+                {isWishlisted ? 'Remover da lista de desejos' : 'Adicionar à lista de desejos'}
+              </IonButton>
+              {wishlistMutation.isError && <p className="form-error">{wishlistMutation.error.message}</p>}
               <IonButton expand="block" fill="outline" disabled={!shareService.canCreatePublicLink()} onClick={() => void shareCard()}>Compartilhar carta</IonButton>
               {!shareService.canCreatePublicLink() && <p className="source-note">Publique o CardDex para gerar um link que seus amigos possam abrir.</p>}
               {shareError && <p className="form-error">{shareError}</p>}

@@ -14,6 +14,7 @@ const previewUpdate: AndroidUpdate = {
   versionCode: 1007,
   versionName: 'CardDex 1.0.7',
   downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/latest',
+  sha256: 'a'.repeat(64),
 }
 const isPreview = import.meta.env.DEV
   && new URLSearchParams(window.location.search).has('previewUpdate')

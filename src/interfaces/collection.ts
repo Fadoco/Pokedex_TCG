@@ -33,21 +33,26 @@ export interface CollectionSyncChange {
 
 export type CollectionSortMode = 'recent' | 'name' | 'rarity' | 'quantity'
 
+export interface CollectionSearchCursor {
+  sort: CollectionSortMode
+  value: string | number
+  key: string
+}
+
 export interface CollectionSearchOptions {
   query?: string
   condition?: string
   language?: string
   sort?: CollectionSortMode
-  page: number
+  cursor?: CollectionSearchCursor
   pageSize: number
 }
 
 export interface CollectionSearchResult {
   items: UserCollectionItem[]
-  page: number
   pageSize: number
-  totalCount: number
   hasMore: boolean
+  nextCursor?: CollectionSearchCursor
 }
 
 export interface CollectionSummary {

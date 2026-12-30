@@ -27,7 +27,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function releaseResponse(versionCode: number, downloadUrl?: string): Partial<Response> {
+function releaseResponse(
+  versionCode: number,
+  downloadUrl?: string,
+  digest = `sha256:${'a'.repeat(64)}`,
+): Partial<Response> {
   const tagName = `carddex-build-${versionCode}`
   return {
     ok: true,
@@ -37,6 +41,7 @@ function releaseResponse(versionCode: number, downloadUrl?: string): Partial<Res
       name: `CardDex ${versionCode}`,
       assets: [{
         name: 'carddex.apk',
+        digest,
         browser_download_url: downloadUrl
           ?? `https://github.com/Fadoco/Pokedex_TCG/releases/download/${tagName}/carddex.apk`,
       }],
@@ -59,6 +64,7 @@ describe('androidUpdateService', () => {
         versionCode: 1001,
         versionName: 'CardDex 1001',
         downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1001/carddex.apk',
+        sha256: 'a'.repeat(64),
       },
     })
     expect(fetchMock).toHaveBeenCalledWith(
@@ -76,6 +82,7 @@ describe('androidUpdateService', () => {
         versionCode: 1002,
         versionName: 'CardDex 1002',
         downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1002/carddex.apk',
+        sha256: 'a'.repeat(64),
       },
     })
   })
@@ -100,6 +107,12 @@ describe('androidUpdateService', () => {
     await expect(checkForAndroidUpdate()).rejects.toThrow('não corresponde à publicação oficial')
   })
 
+  it('rejects releases without a valid GitHub APK digest', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(releaseResponse(1002, undefined, 'sha256:invalid')))
+
+    await expect(checkForAndroidUpdate()).rejects.toThrow('não informa um SHA-256 válido')
+  })
+
   it('downloads a verified update through the Android installer bridge', async () => {
     testState.isNativePlatform = true
     testState.platform = 'android'
@@ -107,6 +120,7 @@ describe('androidUpdateService', () => {
       versionCode: 1008,
       versionName: 'CardDex 1.0.8',
       downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1008/carddex.apk',
+      sha256: 'a'.repeat(64),
     }
 
     await downloadAndInstallAndroidUpdate(update)
@@ -114,6 +128,7 @@ describe('androidUpdateService', () => {
     expect(testState.updater.downloadAndInstall).toHaveBeenCalledWith({
       url: update.downloadUrl,
       versionCode: update.versionCode,
+      sha256: update.sha256,
     })
   })
 
@@ -125,7 +140,21 @@ describe('androidUpdateService', () => {
       versionCode: 1008,
       versionName: 'CardDex 1.0.8',
       downloadUrl: 'https://example.com/carddex.apk',
+      sha256: 'a'.repeat(64),
     })).rejects.toThrow('não corresponde à publicação oficial')
+    expect(testState.updater.downloadAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('rejects an invalid checksum before starting the Android download', async () => {
+    testState.isNativePlatform = true
+    testState.platform = 'android'
+
+    await expect(downloadAndInstallAndroidUpdate({
+      versionCode: 1008,
+      versionName: 'CardDex 1.0.8',
+      downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1008/carddex.apk',
+      sha256: 'not-a-sha256',
+    })).rejects.toThrow('SHA-256')
     expect(testState.updater.downloadAndInstall).not.toHaveBeenCalled()
   })
 })

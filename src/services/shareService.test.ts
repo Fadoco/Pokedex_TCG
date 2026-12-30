@@ -61,4 +61,21 @@ describe('shareService', () => {
       },
     })).toBe(false)
   })
+
+  it('creates a trade snapshot with only marked extra copies', () => {
+    const snapshot = shareService.createTradeSnapshot([collectionItem], {
+      [collectionItem.key]: 5,
+    })
+
+    expect(snapshot.title).toBe('Lista de trocas')
+    expect(snapshot.collection?.[0]).toMatchObject({ id: collectionItem.cardId, quantity: 1 })
+    expect(JSON.stringify(snapshot)).not.toContain('purchasePrice')
+    expect(JSON.stringify(snapshot)).not.toContain('storageLocation')
+    expect(JSON.stringify(snapshot)).not.toContain('Private note')
+  })
+
+  it('requires at least one marked extra copy before sharing trades', () => {
+    expect(() => shareService.createTradeSnapshot([collectionItem], {}))
+      .toThrow('Marque ao menos uma cópia extra')
+  })
 })

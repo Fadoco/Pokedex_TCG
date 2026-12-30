@@ -20,6 +20,7 @@ export function FavoritesPage() {
     <IonPage>
       <IonHeader><IonToolbar><IonTitle>Favoritos</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding">
+        <IonButton fill="outline" onClick={() => navigate('/wishlist')}>Lista de desejos e faltantes</IonButton>
         {favoritesQuery.isError ? (
           <div className="empty-state error-state">
             <h2>Falha ao carregar favoritos</h2>

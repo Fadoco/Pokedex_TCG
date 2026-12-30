@@ -8,6 +8,7 @@ const HomePage = lazy(() => import('../pages/HomePage').then((module) => ({ defa
 const CatalogPage = lazy(() => import('../pages/CatalogPage').then((module) => ({ default: module.CatalogPage })))
 const CollectionPage = lazy(() => import('../pages/CollectionPage').then((module) => ({ default: module.CollectionPage })))
 const FavoritesPage = lazy(() => import('../pages/FavoritesPage').then((module) => ({ default: module.FavoritesPage })))
+const WishlistPage = lazy(() => import('../pages/WishlistPage').then((module) => ({ default: module.WishlistPage })))
 const SettingsPage = lazy(() => import('../pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
 const CardDetailPage = lazy(() => import('../pages/CardDetailPage').then((module) => ({ default: module.CardDetailPage })))
 const ComparePage = lazy(() => import('../pages/ComparePage').then((module) => ({ default: module.ComparePage })))
@@ -52,6 +53,7 @@ export function AppRoutes() {
           <Route path="/scan" element={lazyElement(<ScannerPage />)} />
           <Route path="/collection" element={lazyElement(<CollectionPage />)} />
           <Route path="/favorites" element={lazyElement(<FavoritesPage />)} />
+          <Route path="/wishlist" element={lazyElement(<WishlistPage />)} />
           <Route path="/settings" element={lazyElement(<SettingsPage />)} />
           <Route path="/discover" element={lazyElement(<DiscoverPage />)} />
           <Route path="/profile" element={lazyElement(<ProfilePage />)} />

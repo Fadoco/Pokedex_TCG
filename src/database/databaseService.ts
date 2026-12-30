@@ -1,6 +1,12 @@
 import { Capacitor } from '@capacitor/core'
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite'
-import type { CardReference, CatalogCard, CardSearchResult } from '../interfaces/card'
+import type {
+  CardReference,
+  CatalogCard,
+  CatalogSetSummary,
+  CatalogStorageSummary,
+  CardSearchResult,
+} from '../interfaces/card'
 import type { CatalogLanguage } from '../interfaces/catalogLanguage'
 import type { PriceHistoryEntry } from '../interfaces/price'
 import type {
@@ -11,6 +17,7 @@ import type {
   UserCollectionItem,
 } from '../interfaces/collection'
 import { hasCatalogCardChanged, toIndexedCard, type IndexedCard } from './catalogCardPersistence'
+import { createCollectionSearchCursor, normalizeCollectionSearchCursor } from './collectionPagination'
 import { migrations, schemaVersion } from './migrations'
 
 interface DatabaseAdapter {
@@ -18,6 +25,10 @@ interface DatabaseAdapter {
   saveCards(cards: CatalogCard[], onProgress?: (processed: number, total: number) => void): Promise<void>
   searchCards(query: string, page: number, pageSize: number, language: CatalogLanguage | 'all'): Promise<CardSearchResult>
   countCards(language: CatalogLanguage | 'all'): Promise<number>
+  listCatalogSets(language: CatalogLanguage | 'all'): Promise<CatalogSetSummary[]>
+  getCatalogStorageSummary(language: CatalogLanguage): Promise<CatalogStorageSummary>
+  removeCatalogLanguage(language: CatalogLanguage): Promise<void>
+  listCardsInSet(source: CatalogCard['source'], setId: string, language: CatalogLanguage): Promise<CatalogCard[]>
   getPrintings(source: CatalogCard['source'], id: string): Promise<CatalogCard[]>
   savePriceHistory(card: CatalogCard, entries: PriceHistoryEntry[]): Promise<void>
   getPriceHistory(card: CardReference): Promise<PriceHistoryEntry[]>
@@ -43,7 +54,7 @@ function normalizeDbCard(row: Record<string, unknown>): CatalogCard {
     name: String(row.name ?? 'Nome indisponivel'),
     originalName: typeof row.original_name === 'string' ? row.original_name : String(row.name ?? 'Nome indisponivel'),
     localNumber: String(row.card_number ?? ''),
-    rarity: typeof row.rarity === 'string' ? row.rarity : undefined,
+    rarity: typeof row.rarity === 'string' && row.rarity ? row.rarity : undefined,
     hp: typeof row.hp === 'number' ? row.hp : undefined,
     types: [],
     setId: typeof row.set_code === 'string' ? row.set_code : undefined,
@@ -89,8 +100,26 @@ function normalizeCollectionRow(row: Record<string, unknown>): UserCollectionIte
   }
 }
 
+function normalizeIndexedCollectionItem(item: UserCollectionItem): UserCollectionItem {
+  return { ...item, rarity: item.rarity || undefined }
+}
+
 function storedCardId(card: CatalogCard) {
   return card.source === 'tcgdex' ? `${card.language}:${card.id}` : card.id
+}
+
+function setNameFromRaw(rawJson: unknown, fallback: string) {
+  if (typeof rawJson !== 'string') return fallback
+  const raw = JSON.parse(rawJson) as { set?: { name?: unknown } }
+  return typeof raw.set?.name === 'string' ? raw.set.name : fallback
+}
+
+function sortSetSummaries(summaries: CatalogSetSummary[]) {
+  return summaries.sort((left, right) => (
+    left.language.localeCompare(right.language)
+    || left.setName.localeCompare(right.setName)
+    || left.setId.localeCompare(right.setId)
+  ))
 }
 
 function priceHistoryCardId(card: CardReference) {
@@ -253,6 +282,59 @@ class NativeSqliteAdapter implements DatabaseAdapter {
     return Number(result.values?.[0]?.count ?? 0)
   }
 
+  async listCatalogSets(language: CatalogLanguage | 'all') {
+    const where = language === 'all' ? '' : 'AND language_code = ?'
+    const values = language === 'all' ? [] : [language]
+    const result = await this.getDb().query(
+      `SELECT source_name, language_code, set_code, COUNT(*) AS total_count, MIN(raw_json) AS sample_json
+       FROM cards
+       WHERE set_code IS NOT NULL ${where}
+       GROUP BY source_name, language_code, set_code`,
+      values,
+    )
+    return sortSetSummaries((result.values ?? []).map((row) => {
+      const setId = String(row.set_code)
+      return {
+        source: String(row.source_name) === 'pokemon-tcg' ? 'pokemon-tcg' : 'tcgdex',
+        setId,
+        setName: setNameFromRaw(row.sample_json, setId),
+        language: String(row.language_code),
+        totalCards: Number(row.total_count),
+      }
+    }))
+  }
+
+  async getCatalogStorageSummary(language: CatalogLanguage): Promise<CatalogStorageSummary> {
+    const result = await this.getDb().query(
+      `SELECT COUNT(*) AS card_count, COUNT(DISTINCT set_code) AS set_count
+       FROM cards WHERE source_name = 'tcgdex' AND language_code = ?`,
+      [language],
+    )
+    const row = result.values?.[0]
+    return {
+      cardCount: Number(row?.card_count ?? 0),
+      setCount: Number(row?.set_count ?? 0),
+    }
+  }
+
+  async removeCatalogLanguage(language: CatalogLanguage) {
+    await this.getDb().run(
+      "DELETE FROM cards WHERE source_name = 'tcgdex' AND language_code = ?",
+      [language],
+    )
+  }
+
+  async listCardsInSet(source: CatalogCard['source'], setId: string, language: CatalogLanguage) {
+    const result = await this.getDb().query(
+      `SELECT source_id, source_name, name, original_name, card_number, set_code, language_code, rarity, hp, raw_json
+       FROM cards
+       WHERE source_name = ? AND set_code = ? AND language_code = ?
+       ORDER BY card_number COLLATE NOCASE, name COLLATE NOCASE`,
+      [source, setId, language],
+    )
+    return (result.values ?? []).map((row) => normalizeDbCard(row))
+  }
+
   async getPrintings(source: CatalogCard['source'], id: string) {
     const result = await this.getDb().query(
       `SELECT source_id, source_name, name, original_name, card_number, set_code, language_code, rarity, hp, raw_json
@@ -342,37 +424,50 @@ class NativeSqliteAdapter implements DatabaseAdapter {
         OR category LIKE ? COLLATE NOCASE OR notes LIKE ? COLLATE NOCASE)`)
       values.push(pattern, pattern, pattern, pattern, pattern, pattern)
     }
+    const sort = options.sort ?? 'recent'
+    const cursor = normalizeCollectionSearchCursor(options.cursor, sort)
+    if (cursor) {
+      if (sort === 'name') {
+        where.push('(name COLLATE NOCASE > ? OR (name COLLATE NOCASE = ? AND item_key > ?))')
+        values.push(cursor.value, cursor.value, cursor.key)
+      } else if (sort === 'rarity') {
+        where.push(`(COALESCE(rarity, '') COLLATE NOCASE > ?
+          OR (COALESCE(rarity, '') COLLATE NOCASE = ? AND item_key > ?))`)
+        values.push(cursor.value, cursor.value, cursor.key)
+      } else if (sort === 'quantity') {
+        where.push('(quantity < ? OR (quantity = ? AND item_key < ?))')
+        values.push(cursor.value, cursor.value, cursor.key)
+      } else {
+        where.push('(updated_at < ? OR (updated_at = ? AND item_key < ?))')
+        values.push(cursor.value, cursor.value, cursor.key)
+      }
+    }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
-    const orderBy = options.sort === 'name'
-      ? 'name COLLATE NOCASE ASC, updated_at DESC'
-      : options.sort === 'rarity'
-        ? 'rarity COLLATE NOCASE ASC, name COLLATE NOCASE ASC'
-        : options.sort === 'quantity'
-          ? 'quantity DESC, name COLLATE NOCASE ASC'
-          : 'updated_at DESC'
-    const countResult = await db.query(
-      `SELECT COUNT(*) AS count FROM collection_items ${whereSql}`,
-      values,
-    )
-    const totalCount = Number(countResult.values?.[0]?.count ?? 0)
-    const pageSize = Math.max(1, options.pageSize)
-    const page = Math.max(1, options.page)
+    const orderBy = sort === 'name'
+      ? 'name COLLATE NOCASE ASC, item_key ASC'
+      : sort === 'rarity'
+        ? "COALESCE(rarity, '') COLLATE NOCASE ASC, item_key ASC"
+        : sort === 'quantity'
+          ? 'quantity DESC, item_key DESC'
+          : 'updated_at DESC, item_key DESC'
+    const pageSize = Math.min(Math.max(1, options.pageSize), 100)
     const result = await db.query(
       `SELECT item_key, source_name, card_id, language_code, name, image_small, set_name,
         card_number, rarity, quantity, condition, finish, acquired_at, purchase_price,
         purchase_currency, storage_location, notes, category, updated_at
        FROM collection_items ${whereSql}
        ORDER BY ${orderBy}
-       LIMIT ? OFFSET ?`,
-      [...values, pageSize, (page - 1) * pageSize],
+       LIMIT ?`,
+      [...values, pageSize + 1],
     )
-    const items = (result.values ?? []).map(normalizeCollectionRow)
+    const rows = (result.values ?? []).map(normalizeCollectionRow)
+    const hasMore = rows.length > pageSize
+    const items = rows.slice(0, pageSize)
     return {
       items,
-      page,
       pageSize,
-      totalCount,
-      hasMore: (page - 1) * pageSize + items.length < totalCount,
+      hasMore,
+      ...(hasMore ? { nextCursor: createCollectionSearchCursor(items[items.length - 1], sort) } : {}),
     }
   }
 
@@ -481,7 +576,7 @@ class WebStorageAdapter implements DatabaseAdapter {
 
   async initialize() {
     this.database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('pokedex-tcg', 8)
+      const request = indexedDB.open('pokedex-tcg', 10)
       let blockedTimer: number | undefined
       const clearBlockedTimer = () => {
         if (blockedTimer !== undefined) window.clearTimeout(blockedTimer)
@@ -499,6 +594,7 @@ class WebStorageAdapter implements DatabaseAdapter {
           store.createIndex('sourceCardId', ['source', 'id'])
         } else {
           const store = request.transaction?.objectStore('cards')
+          if (store && !store.indexNames.contains('setId')) store.createIndex('setId', 'setId')
           if (store && !store.indexNames.contains('language')) store.createIndex('language', 'language')
           if (store && !store.indexNames.contains('sourceCardId')) store.createIndex('sourceCardId', ['source', 'id'])
         }
@@ -526,6 +622,30 @@ class WebStorageAdapter implements DatabaseAdapter {
           if (store && !store.indexNames.contains('quantity')) store.createIndex('quantity', 'quantity')
           if (store && !store.indexNames.contains('condition')) store.createIndex('condition', 'condition')
           if (store && !store.indexNames.contains('category')) store.createIndex('category', 'category')
+        }
+        const collectionStore = request.transaction?.objectStore('collection-items')
+        const collectionSortIndexes: Array<[string, string[]]> = [
+          ['sortName', ['name', 'key']],
+          ['sortRarity', ['rarity', 'key']],
+          ['sortQuantity', ['quantity', 'key']],
+          ['sortRecent', ['updatedAt', 'key']],
+        ]
+        for (const [name, keyPath] of collectionSortIndexes) {
+          if (collectionStore && !collectionStore.indexNames.contains(name)) {
+            collectionStore.createIndex(name, keyPath)
+          }
+        }
+        if ((event as IDBVersionChangeEvent).oldVersion < 10) {
+          const rarityRequest = collectionStore?.openCursor()
+          if (rarityRequest) {
+            rarityRequest.onsuccess = () => {
+              const cursor = rarityRequest.result
+              if (!cursor) return
+              const item = cursor.value as UserCollectionItem
+              if (typeof item.rarity !== 'string') cursor.update({ ...item, rarity: '' })
+              cursor.continue()
+            }
+          }
         }
         if (!database.objectStoreNames.contains('collection-sync-outbox')) {
           database.createObjectStore('collection-sync-outbox', { keyPath: 'key' })
@@ -650,6 +770,95 @@ class WebStorageAdapter implements DatabaseAdapter {
     })
   }
 
+  async listCatalogSets(language: CatalogLanguage | 'all') {
+    return new Promise<CatalogSetSummary[]>((resolve, reject) => {
+      const transaction = this.getDb().transaction('cards', 'readonly')
+      const store = transaction.objectStore('cards')
+      const request = language === 'all'
+        ? store.openCursor()
+        : store.index('language').openCursor(language)
+      const summaries = new Map<string, CatalogSetSummary>()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const card = cursor.value as IndexedCard
+        if (card.setId) {
+          const key = `${card.source}:${card.language}:${card.setId}`
+          const summary = summaries.get(key)
+          if (summary) summary.totalCards += 1
+          else summaries.set(key, {
+            source: card.source,
+            setId: card.setId,
+            setName: card.setName ?? card.setId,
+            language: card.language,
+            totalCards: 1,
+          })
+        }
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('A leitura das coleções do catálogo foi cancelada'))
+      transaction.oncomplete = () => resolve(sortSetSummaries([...summaries.values()]))
+    })
+  }
+
+  async getCatalogStorageSummary(language: CatalogLanguage): Promise<CatalogStorageSummary> {
+    return new Promise<CatalogStorageSummary>((resolve, reject) => {
+      const transaction = this.getDb().transaction('cards', 'readonly')
+      const request = transaction.objectStore('cards').index('language').openCursor(language)
+      let cardCount = 0
+      const setIds = new Set<string>()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const card = cursor.value as IndexedCard
+        if (card.source === 'tcgdex') {
+          cardCount += 1
+          if (card.setId) setIds.add(card.setId)
+        }
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Leitura do armazenamento offline foi cancelada'))
+      transaction.oncomplete = () => resolve({ cardCount, setCount: setIds.size })
+    })
+  }
+
+  async removeCatalogLanguage(language: CatalogLanguage) {
+    const database = this.getDb()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('cards', 'readwrite')
+      const request = transaction.objectStore('cards').index('language').openCursor(language)
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const card = cursor.value as IndexedCard
+        if (card.source === 'tcgdex') cursor.delete()
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Remocao do catalogo offline foi cancelada'))
+    })
+  }
+
+  async listCardsInSet(source: CatalogCard['source'], setId: string, language: CatalogLanguage) {
+    return new Promise<CatalogCard[]>((resolve, reject) => {
+      const request = this.getDb().transaction('cards', 'readonly')
+        .objectStore('cards').index('setId').getAll(setId)
+      request.onsuccess = () => {
+        const cards = (request.result as IndexedCard[])
+          .filter((card) => card.source === source && card.language === language)
+          .sort((left, right) => left.localNumber.localeCompare(right.localNumber, undefined, { numeric: true }))
+        resolve(cards)
+      }
+      request.onerror = () => reject(request.error)
+    })
+  }
+
   async getPrintings(source: CatalogCard['source'], id: string) {
     return new Promise<CatalogCard[]>((resolve, reject) => {
       const request = this.getDb().transaction('cards', 'readonly')
@@ -700,7 +909,7 @@ class WebStorageAdapter implements DatabaseAdapter {
           resolve(items)
           return
         }
-        items.push(cursor.value as UserCollectionItem)
+        items.push(normalizeIndexedCollectionItem(cursor.value as UserCollectionItem))
         cursor.continue()
       }
       request.onerror = () => reject(request.error)
@@ -708,72 +917,95 @@ class WebStorageAdapter implements DatabaseAdapter {
   }
 
   async searchCollectionItems(options: CollectionSearchOptions): Promise<CollectionSearchResult> {
-    const pageSize = Math.max(1, options.pageSize)
-    const page = Math.max(1, options.page)
-    const start = (page - 1) * pageSize
+    const pageSize = Math.min(Math.max(1, options.pageSize), 100)
+    const sort = options.sort ?? 'recent'
+    const cursor = normalizeCollectionSearchCursor(options.cursor, sort)
     const normalizedQuery = (options.query ?? '').trim().toLocaleLowerCase()
     return new Promise<CollectionSearchResult>((resolve, reject) => {
       const transaction = this.getDb().transaction('collection-items', 'readonly')
       const store = transaction.objectStore('collection-items')
-      const indexName = options.sort === 'name'
-        ? 'name'
-        : options.sort === 'rarity'
-          ? 'rarity'
-          : options.sort === 'quantity'
-            ? 'quantity'
-            : 'updatedAt'
-      const direction: IDBCursorDirection = options.sort === 'quantity'
+      const indexName = sort === 'name'
+        ? 'sortName'
+        : sort === 'rarity'
+          ? 'sortRarity'
+          : sort === 'quantity'
+            ? 'sortQuantity'
+            : 'sortRecent'
+      const direction: IDBCursorDirection = sort === 'quantity' || sort === 'recent'
         ? 'prev'
-        : options.sort === 'recent' || options.sort === undefined
-          ? 'prev'
-          : 'next'
-      const request = store.index(indexName).openCursor(null, direction)
+        : 'next'
+      const range = cursor
+        ? direction === 'next'
+          ? IDBKeyRange.lowerBound([cursor.value, cursor.key], true)
+          : IDBKeyRange.upperBound([cursor.value, cursor.key], true)
+        : null
+      const request = store.index(indexName).openCursor(range, direction)
       const items: UserCollectionItem[] = []
-      let totalCount = 0
       request.onsuccess = () => {
         const cursor = request.result
         if (!cursor) return
-        const item = cursor.value as UserCollectionItem
+        const item = normalizeIndexedCollectionItem(cursor.value as UserCollectionItem)
         const matchesCondition = !options.condition || options.condition === 'all' || item.condition === options.condition
         const matchesLanguage = !options.language || options.language === 'all' || (item.language ?? 'en') === options.language
         const matchesQuery = !normalizedQuery || [
           item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
         ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery))
         if (matchesCondition && matchesLanguage && matchesQuery) {
-          if (totalCount >= start && totalCount < start + pageSize) items.push(item)
-          totalCount += 1
+          items.push(item)
+          if (items.length > pageSize) return
         }
         cursor.continue()
       }
       request.onerror = () => reject(request.error)
       transaction.onerror = () => reject(transaction.error)
       transaction.onabort = () => reject(transaction.error ?? new Error('A busca da colecao foi cancelada'))
-      transaction.oncomplete = () => resolve({
-        items,
-        page,
-        pageSize,
-        totalCount,
-        hasMore: start + items.length < totalCount,
-      })
+      transaction.oncomplete = () => {
+        const hasMore = items.length > pageSize
+        const pageItems = items.slice(0, pageSize)
+        resolve({
+          items: pageItems,
+          pageSize,
+          hasMore,
+          ...(hasMore ? { nextCursor: createCollectionSearchCursor(pageItems[pageItems.length - 1], sort) } : {}),
+        })
+      }
     })
   }
 
   async getCollectionSummary(): Promise<CollectionSummary> {
-    const items = await this.listCollectionItems()
-    const investedByCurrency: Record<string, number> = {}
-    for (const item of items) {
-      if (item.purchasePrice !== undefined && item.purchaseCurrency) {
-        investedByCurrency[item.purchaseCurrency] =
-          (investedByCurrency[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
+    return new Promise<CollectionSummary>((resolve, reject) => {
+      const transaction = this.getDb().transaction('collection-items', 'readonly')
+      const request = transaction.objectStore('collection-items').openCursor()
+      let uniqueCount = 0
+      let totalQuantity = 0
+      let duplicateQuantity = 0
+      const investedByCurrency: Record<string, number> = {}
+      const languages = new Set<string>()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const item = normalizeIndexedCollectionItem(cursor.value as UserCollectionItem)
+        uniqueCount += 1
+        totalQuantity += item.quantity
+        duplicateQuantity += Math.max(item.quantity - 1, 0)
+        languages.add(item.language ?? 'en')
+        if (item.purchasePrice !== undefined && item.purchaseCurrency) {
+          investedByCurrency[item.purchaseCurrency] =
+            (investedByCurrency[item.purchaseCurrency] ?? 0) + item.purchasePrice * item.quantity
+        }
+        cursor.continue()
       }
-    }
-    return {
-      uniqueCount: items.length,
-      totalQuantity: items.reduce((total, item) => total + item.quantity, 0),
-      duplicateQuantity: items.reduce((total, item) => total + Math.max(item.quantity - 1, 0), 0),
-      investedByCurrency,
-      languages: [...new Set(items.map((item) => item.language ?? 'en'))].sort(),
-    }
+      request.onerror = () => reject(request.error)
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Leitura do resumo da colecao foi cancelada'))
+      transaction.oncomplete = () => resolve({
+        uniqueCount,
+        totalQuantity,
+        duplicateQuantity,
+        investedByCurrency,
+        languages: [...languages].sort(),
+      })
+    })
   }
 
   async upsertCollectionItems(items: UserCollectionItem[]) {
@@ -782,7 +1014,7 @@ class WebStorageAdapter implements DatabaseAdapter {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction('collection-items', 'readwrite')
       const store = transaction.objectStore('collection-items')
-      items.forEach((item) => store.put(item))
+      items.forEach((item) => store.put({ ...item, rarity: item.rarity ?? '' }))
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error)
       transaction.onabort = () => reject(transaction.error ?? new Error('Gravacao da colecao foi cancelada'))
@@ -864,6 +1096,22 @@ class DatabaseService implements DatabaseAdapter {
 
   countCards(language: CatalogLanguage | 'all' = 'en') {
     return this.adapter.countCards(language)
+  }
+
+  listCatalogSets(language: CatalogLanguage | 'all' = 'all') {
+    return this.adapter.listCatalogSets(language)
+  }
+
+  getCatalogStorageSummary(language: CatalogLanguage) {
+    return this.adapter.getCatalogStorageSummary(language)
+  }
+
+  removeCatalogLanguage(language: CatalogLanguage) {
+    return this.adapter.removeCatalogLanguage(language)
+  }
+
+  listCardsInSet(source: CatalogCard['source'], setId: string, language: CatalogLanguage) {
+    return this.adapter.listCardsInSet(source, setId, language)
   }
 
   getPrintings(source: CatalogCard['source'], id: string) {

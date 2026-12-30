@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  IonAlert,
   IonAccordion,
   IonAccordionGroup,
   IonButton,
@@ -12,6 +13,7 @@ import {
   IonPage,
   IonSelect,
   IonSelectOption,
+  IonSpinner,
   IonTitle,
   IonToolbar,
 } from '@ionic/react'
@@ -19,7 +21,8 @@ import { Capacitor } from '@capacitor/core'
 import type { User } from 'firebase/auth'
 import { useNavigate } from 'react-router-dom'
 import { AccountCloudPanel } from '../components/AccountCloudPanel'
-import { catalogLanguages } from '../interfaces/catalogLanguage'
+import { catalogLanguages, type CatalogLanguage } from '../interfaces/catalogLanguage'
+import { cardCatalogService } from '../services/api/cardCatalogService'
 import { collectionService } from '../services/collectionService'
 import { adminService } from '../services/firebase/adminService'
 import { fullBackupService } from '../services/fullBackupService'
@@ -46,6 +49,10 @@ export function SettingsPage() {
   const [updateError, setUpdateError] = useState<string | null>(null)
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false)
   const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false)
+  const [catalogStorageOpen, setCatalogStorageOpen] = useState(false)
+  const [pendingCatalogRemoval, setPendingCatalogRemoval] = useState<CatalogLanguage | null>(null)
+  const [catalogStorageMessage, setCatalogStorageMessage] = useState<string | null>(null)
+  const [catalogStorageError, setCatalogStorageError] = useState<string | null>(null)
   const backupInput = useRef<HTMLInputElement>(null)
   const queryClient = useQueryClient()
   const theme = useAppStore((state) => state.theme)
@@ -58,6 +65,32 @@ export function SettingsPage() {
   const collectionQuery = useQuery({
     queryKey: ['user-collection'],
     queryFn: () => collectionService.list(),
+  })
+  const catalogStorageQuery = useQuery({
+    queryKey: ['catalog-storage'],
+    queryFn: async () => {
+      const summaries: Array<(typeof catalogLanguages)[number] & { cardCount: number; setCount: number }> = []
+      for (const language of catalogLanguages) {
+        summaries.push({
+          ...language,
+          ...(await cardCatalogService.getCatalogStorageSummary(language.code)),
+        })
+      }
+      return summaries
+    },
+    enabled: catalogStorageOpen,
+    staleTime: 60_000,
+  })
+  const removeCatalogMutation = useMutation({
+    mutationFn: (language: CatalogLanguage) => cardCatalogService.removeLocalCatalog(language),
+    onSuccess: async (_, language) => {
+      await queryClient.invalidateQueries()
+      setPendingCatalogRemoval(null)
+      setCatalogStorageMessage(
+        `Catálogo ${catalogLanguages.find((entry) => entry.code === language)?.name ?? language} removido. Sua coleção e seus dados pessoais foram preservados.`,
+      )
+    },
+    onError: (error: Error) => setCatalogStorageError(error.message),
   })
   const adminRoleQuery = useQuery({
     queryKey: ['admin-role', accountUser?.uid],
@@ -178,7 +211,11 @@ export function SettingsPage() {
     <IonPage>
       <IonHeader><IonToolbar><IonTitle>Configurações</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding">
-        <IonAccordionGroup>
+        <IonAccordionGroup onIonChange={(event) => {
+          const value = event.detail.value
+          setCatalogStorageOpen(value === 'offline-catalog'
+            || (Array.isArray(value) && value.includes('offline-catalog')))
+        }}>
           <IonAccordion value="preferences">
             <IonItem slot="header">
               <IonLabel className="ion-text-wrap">Preferências do aplicativo</IonLabel>
@@ -255,6 +292,56 @@ export function SettingsPage() {
             </IonAccordion>
           )}
 
+          <IonAccordion value="offline-catalog">
+            <IonItem slot="header">
+              <IonLabel className="ion-text-wrap">Catálogos offline e armazenamento</IonLabel>
+            </IonItem>
+            <div slot="content" className="settings-accordion-content">
+              <p className="source-note">
+                Veja os idiomas e expansões baixados. Remover um idioma apaga apenas o catálogo offline correspondente; sua coleção, favoritos e fotos ficam preservados.
+              </p>
+              {catalogStorageQuery.isLoading ? (
+                <div className="loading-state"><IonSpinner name="crescent" /><span>Consultando catálogos locais...</span></div>
+              ) : catalogStorageQuery.isError ? (
+                <>
+                  <p className="form-error" role="alert">{catalogStorageQuery.error.message}</p>
+                  <IonButton fill="outline" onClick={() => void catalogStorageQuery.refetch()}>Tentar novamente</IonButton>
+                </>
+              ) : (
+                <IonList inset>
+                  {(catalogStorageQuery.data ?? []).map((entry) => (
+                    <IonItem key={entry.code}>
+                      <IonLabel className="ion-text-wrap">
+                        <h3>{entry.name}</h3>
+                        <p>{entry.cardCount.toLocaleString('pt-BR')} cartas · {entry.setCount.toLocaleString('pt-BR')} expansões</p>
+                      </IonLabel>
+                      {entry.cardCount > 0 && (
+                        <IonButton
+                          slot="end"
+                          fill="clear"
+                          color="danger"
+                          disabled={removeCatalogMutation.isPending}
+                          onClick={() => {
+                            setCatalogStorageError(null)
+                            setCatalogStorageMessage(null)
+                            setPendingCatalogRemoval(entry.code)
+                          }}
+                        >
+                          Remover
+                        </IonButton>
+                      )}
+                    </IonItem>
+                  ))}
+                </IonList>
+              )}
+              {removeCatalogMutation.isPending && (
+                <p className="source-note" role="status">Removendo o catálogo offline...</p>
+              )}
+              {catalogStorageMessage && <p className="success-note" role="status">{catalogStorageMessage}</p>}
+              {catalogStorageError && <p className="form-error" role="alert">{catalogStorageError}</p>}
+            </div>
+          </IonAccordion>
+
           <IonAccordion value="data">
             <IonItem slot="header">
               <IonLabel className="ion-text-wrap">Dados do aplicativo e backups</IonLabel>
@@ -292,6 +379,22 @@ export function SettingsPage() {
             </div>
           </IonAccordion>
         </IonAccordionGroup>
+        <IonAlert
+          isOpen={pendingCatalogRemoval !== null}
+          header="Remover catálogo offline?"
+          message="As cartas baixadas deste idioma serão apagadas deste dispositivo. Sua coleção pessoal e os dados sincronizados não serão removidos."
+          buttons={[
+            { text: 'Cancelar', role: 'cancel', handler: () => setPendingCatalogRemoval(null) },
+            {
+              text: 'Remover catálogo',
+              role: 'destructive',
+              handler: () => {
+                if (pendingCatalogRemoval) removeCatalogMutation.mutate(pendingCatalogRemoval)
+              },
+            },
+          ]}
+          onDidDismiss={() => setPendingCatalogRemoval(null)}
+        />
       </IonContent>
     </IonPage>
   )

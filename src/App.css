@@ -1162,6 +1162,130 @@
   }
 }
 
+.collection-feature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.trade-quantity-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 6px;
+  border-top: 1px solid var(--carddex-border);
+  padding-top: 4px;
+}
+
+.trade-quantity-control span {
+  flex: 1 1 100%;
+  color: var(--carddex-muted);
+  font-size: 0.6875rem;
+}
+
+.set-progress-list,
+.wishlist-card-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.set-progress-card,
+.wishlist-progress {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--carddex-border);
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--carddex-raised);
+}
+
+.set-progress-card > div,
+.wishlist-progress > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.set-progress-card > div span,
+.wishlist-progress > div span {
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.set-progress-card progress,
+.wishlist-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--carddex-accent);
+}
+
+.wishlist-filters {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.wishlist-filters ion-select {
+  min-width: 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--carddex-raised);
+}
+
+.scanner-batch {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.scanner-batch-entry {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid var(--carddex-border);
+  border-radius: 14px;
+  padding: 10px;
+  background: var(--carddex-raised);
+}
+
+.scanner-batch-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.scanner-batch-heading span {
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+}
+
+.scanner-result-card[aria-pressed="true"] {
+  border-color: var(--carddex-accent);
+  box-shadow: 0 0 0 1px var(--carddex-accent);
+}
+
+.sync-health-details {
+  display: grid;
+  gap: 4px;
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 620px) {
+  .wishlist-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .dashboard-welcome,
 .dashboard-section-heading,
 .profile-section-heading {

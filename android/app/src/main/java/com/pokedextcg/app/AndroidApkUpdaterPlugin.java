@@ -22,6 +22,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -44,15 +46,20 @@ public class AndroidApkUpdaterPlugin extends Plugin {
     public void downloadAndInstall(PluginCall call) {
         String url = call.getString("url");
         Integer versionCode = call.getInt("versionCode");
+        String sha256 = call.getString("sha256");
         if (url == null || versionCode == null || versionCode < 1 || !isOfficialUrl(url, versionCode)) {
             call.reject("O endereço ou a versão do APK oficial são inválidos.");
+            return;
+        }
+        if (!ApkChecksum.isValidFormat(sha256)) {
+            call.reject("O SHA-256 do APK oficial é inválido.");
             return;
         }
 
         try {
             downloadExecutor.execute(() -> {
                 try {
-                    File apkFile = downloadApk(url, versionCode);
+                    File apkFile = downloadApk(url, versionCode, sha256);
                     if (getActivity() == null) {
                         call.reject("O CardDex foi fechado antes de abrir o instalador.");
                         return;
@@ -85,7 +92,7 @@ public class AndroidApkUpdaterPlugin extends Plugin {
         }
     }
 
-    private File downloadApk(String url, int expectedVersionCode) throws IOException {
+    private File downloadApk(String url, int expectedVersionCode, String expectedSha256) throws IOException {
         File updateDirectory = new File(getContext().getCacheDir(), "updates");
         if (!updateDirectory.isDirectory() && !updateDirectory.mkdirs()) {
             throw new IOException("Não foi possível preparar o armazenamento temporário para a atualização.");
@@ -112,6 +119,7 @@ public class AndroidApkUpdaterPlugin extends Plugin {
             }
 
             long downloadedBytes = 0;
+            MessageDigest digest = createSha256Digest();
             try (
                 InputStream input = new BufferedInputStream(connection.getInputStream());
                 BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temporaryFile))
@@ -123,10 +131,14 @@ public class AndroidApkUpdaterPlugin extends Plugin {
                     if (downloadedBytes > MAX_APK_SIZE_BYTES) {
                         throw new IOException("O APK excede o tamanho máximo permitido para atualização.");
                     }
+                    digest.update(buffer, 0, bytesRead);
                     output.write(buffer, 0, bytesRead);
                 }
             }
 
+            if (!ApkChecksum.matches(digest.digest(), expectedSha256)) {
+                throw new IOException("O SHA-256 do APK baixado não corresponde à publicação oficial.");
+            }
             validateApk(temporaryFile, expectedVersionCode);
             if (apkFile.exists() && !apkFile.delete()) {
                 throw new IOException("Não foi possível substituir o APK temporário anterior.");
@@ -140,6 +152,14 @@ public class AndroidApkUpdaterPlugin extends Plugin {
             throw error;
         } finally {
             if (connection != null) connection.disconnect();
+        }
+    }
+
+    private MessageDigest createSha256Digest() throws IOException {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException error) {
+            throw new IOException("Não foi possível verificar a integridade do APK.", error);
         }
     }
 

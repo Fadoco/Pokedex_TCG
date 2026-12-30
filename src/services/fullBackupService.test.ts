@@ -29,6 +29,14 @@ function createDependencies(): FullBackupDependencies {
       list: vi.fn().mockReturnValue([]),
       replace: vi.fn((favorites) => favorites),
     },
+    wishlist: {
+      list: vi.fn().mockReturnValue([]),
+      replace: vi.fn((wishlist) => wishlist),
+    },
+    trades: {
+      list: vi.fn().mockReturnValue({}),
+      replace: vi.fn((quantities) => quantities),
+    },
     comparison: {
       list: vi.fn().mockReturnValue([]),
       replace: vi.fn(),
@@ -120,6 +128,104 @@ describe('FullBackupService', () => {
     await expect(service.restore(new File([legacyBlob], 'carddex-backup-v2.zip')))
       .resolves.toEqual({ itemCount: 0, fullBackup: true })
     expect(dependencies.collection.restoreSyncChanges).toHaveBeenCalledWith([])
+  })
+
+  it('backs up and merges local wishlist and trade quantities', async () => {
+    const dependencies = createDependencies()
+    const wishlistEntry = {
+      key: 'tcgdex:en:card-1',
+      cardId: 'card-1',
+      source: 'tcgdex' as const,
+      language: 'en',
+      name: 'Pikachu',
+      localNumber: '1/10',
+      addedAt: '2026-01-01T00:00:00.000Z',
+    }
+    vi.mocked(dependencies.wishlist.list).mockReturnValue([wishlistEntry])
+    vi.mocked(dependencies.trades.list).mockReturnValue({ 'tcgdex:en:card-1': 2 })
+    const service = new FullBackupService(dependencies)
+    const archive = await service.export()
+
+    await service.restore(new File([archive], 'carddex-backup.zip'))
+
+    expect(dependencies.wishlist.replace).toHaveBeenCalledWith([wishlistEntry])
+    expect(dependencies.trades.replace).toHaveBeenCalledWith({ 'tcgdex:en:card-1': 2 })
+  })
+
+  it('merges a backup into populated local favorites, wishlist, and trade quantities', async () => {
+    const source = createDependencies()
+    const localFavorite = {
+      key: 'tcgdex:en:local',
+      cardId: 'local',
+      source: 'tcgdex' as const,
+      language: 'en',
+      name: 'Local card',
+      localNumber: '1',
+      addedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const backedUpFavorite = {
+      ...localFavorite,
+      key: 'tcgdex:en:backup',
+      cardId: 'backup',
+      name: 'Backed up card',
+    }
+    const localWishlist = { ...localFavorite, key: 'tcgdex:en:wanted-local' }
+    const backedUpWishlist = { ...backedUpFavorite, key: 'tcgdex:en:wanted-backup' }
+    vi.mocked(source.favorites.list).mockReturnValue([backedUpFavorite])
+    vi.mocked(source.wishlist.list).mockReturnValue([backedUpWishlist])
+    vi.mocked(source.trades.list).mockReturnValue({ 'tcgdex:en:backup': 2 })
+    const archive = await new FullBackupService(source).export()
+
+    const target = createDependencies()
+    vi.mocked(target.favorites.list).mockReturnValue([localFavorite])
+    vi.mocked(target.wishlist.list).mockReturnValue([localWishlist])
+    vi.mocked(target.trades.list).mockReturnValue({
+      'tcgdex:en:backup': 1,
+      'tcgdex:en:local': 1,
+    })
+
+    await new FullBackupService(target).restore(new File([archive], 'merge.zip'))
+
+    expect(target.favorites.replace).toHaveBeenCalledWith([localFavorite, backedUpFavorite])
+    expect(target.wishlist.replace).toHaveBeenCalledWith([localWishlist, backedUpWishlist])
+    expect(target.trades.replace).toHaveBeenCalledWith({
+      'tcgdex:en:backup': 2,
+      'tcgdex:en:local': 1,
+    })
+  })
+
+  it('validates the sync queue before restoring any backup data', async () => {
+    const dependencies = createDependencies()
+    const service = new FullBackupService(dependencies)
+    const archive = await service.export()
+    vi.mocked(dependencies.collection.validateSyncChanges).mockImplementation(() => {
+      throw new Error('Fila de sincronização inválida')
+    })
+
+    await expect(service.restore(new File([archive], 'invalid-queue.zip')))
+      .rejects.toThrow('Fila de sincronização inválida')
+    expect(dependencies.collection.restoreBackup).not.toHaveBeenCalled()
+    expect(dependencies.profile.save).not.toHaveBeenCalled()
+    expect(dependencies.profileMedia.importAll).not.toHaveBeenCalled()
+  })
+
+  it('continues to restore full backup archives created with format version 3', async () => {
+    const dependencies = createDependencies()
+    const service = new FullBackupService(dependencies)
+    const exported = await service.export()
+    const files = unzipSync(new Uint8Array(await exported.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json'])) as Record<string, unknown>
+    manifest.version = 3
+    delete manifest.wishlist
+    delete manifest.tradeQuantities
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    const legacyArchive = zipSync(files)
+    const legacyBlob = new Blob([new Uint8Array(legacyArchive).buffer], { type: 'application/zip' })
+
+    await expect(service.restore(new File([legacyBlob], 'carddex-backup-v3.zip')))
+      .resolves.toEqual({ itemCount: 0, fullBackup: true })
+    expect(dependencies.wishlist.replace).toHaveBeenCalledWith([])
+    expect(dependencies.trades.replace).toHaveBeenCalledWith({})
   })
 
   it('keeps importing legacy collection-only JSON backups', async () => {

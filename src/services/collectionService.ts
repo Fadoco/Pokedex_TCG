@@ -7,6 +7,7 @@ import type {
 } from '../interfaces/collection'
 import type { CatalogCard } from '../interfaces/card'
 import { databaseService } from '../database/databaseService'
+import { createCollectionSearchCursor, normalizeCollectionSearchCursor } from '../database/collectionPagination'
 
 const STORAGE_KEY = 'pokedex:user-collection:v1'
 const BACKUP_VERSION = 1
@@ -137,6 +138,8 @@ export class CollectionService {
     await this.ensureLegacyMigration()
     if (this.storage.searchCollectionItems) return this.storage.searchCollectionItems(options)
 
+    const sort = options.sort ?? 'recent'
+    const cursor = normalizeCollectionSearchCursor(options.cursor, sort)
     const normalizedQuery = (options.query ?? '').trim().toLocaleLowerCase()
     const matches = (await this.storage.listCollectionItems())
       .filter((item) => options.condition === undefined || options.condition === 'all' || item.condition === options.condition)
@@ -145,19 +148,33 @@ export class CollectionService {
         item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
       ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery)))
       .sort((left, right) => {
-        if (options.sort === 'name') return left.name.localeCompare(right.name)
-        if (options.sort === 'rarity') return (left.rarity ?? '').localeCompare(right.rarity ?? '')
-        if (options.sort === 'quantity') return right.quantity - left.quantity
-        return right.updatedAt.localeCompare(left.updatedAt)
+        if (sort === 'name') return left.name.localeCompare(right.name) || left.key.localeCompare(right.key)
+        if (sort === 'rarity') return (left.rarity ?? '').localeCompare(right.rarity ?? '') || left.key.localeCompare(right.key)
+        if (sort === 'quantity') return right.quantity - left.quantity || right.key.localeCompare(left.key)
+        return right.updatedAt.localeCompare(left.updatedAt) || right.key.localeCompare(left.key)
       })
-    const start = (options.page - 1) * options.pageSize
-    const items = matches.slice(start, start + options.pageSize)
+      .filter((item) => {
+        if (!cursor) return true
+        if (sort === 'quantity') {
+          return item.quantity < Number(cursor.value)
+            || (item.quantity === cursor.value && item.key < cursor.key)
+        }
+        if (sort === 'recent') {
+          return item.updatedAt < String(cursor.value)
+            || (item.updatedAt === cursor.value && item.key < cursor.key)
+        }
+        const value = sort === 'name' ? item.name : item.rarity ?? ''
+        return value > String(cursor.value) || (value === cursor.value && item.key > cursor.key)
+      })
+    const pageSize = Math.min(Math.max(1, options.pageSize), 100)
+    const pageItems = matches.slice(0, pageSize + 1)
+    const hasMore = pageItems.length > pageSize
+    const items = pageItems.slice(0, pageSize)
     return {
       items,
-      page: options.page,
-      pageSize: options.pageSize,
-      totalCount: matches.length,
-      hasMore: start + items.length < matches.length,
+      pageSize,
+      hasMore,
+      ...(hasMore ? { nextCursor: createCollectionSearchCursor(items[items.length - 1], sort) } : {}),
     }
   }
 
@@ -201,6 +218,53 @@ export class CollectionService {
     await this.storage.upsertCollectionItems([saved])
     await this.queueSyncChanges([{ key: saved.key, updatedAt: saved.updatedAt, deleted: false, item: saved }])
     return saved
+  }
+
+  async addCopies(cards: CatalogCard[]): Promise<UserCollectionItem[]> {
+    await this.ensureLegacyMigration()
+    if (cards.length === 0) return []
+
+    const additions = new Map<string, { card: CatalogCard; quantity: number }>()
+    for (const card of cards) {
+      if (!card.id || !card.name || !card.language) {
+        throw new Error('A leitura em lote contém uma carta sem identificador ou dados básicos')
+      }
+      const key = cardKey(card.source, card.id, card.language)
+      const current = additions.get(key)
+      if (current) current.quantity += 1
+      else additions.set(key, { card, quantity: 1 })
+    }
+
+    const existingItems = new Map((await this.storage.listCollectionItems()).map((item) => [item.key, item]))
+    const savedAt = new Date().toISOString()
+    const savedItems = [...additions.entries()].map(([key, addition]) => {
+      const existing = existingItems.get(key)
+      return {
+        ...(existing ?? {}),
+        key,
+        cardId: addition.card.id,
+        source: addition.card.source,
+        language: addition.card.language,
+        name: existing?.name ?? addition.card.name,
+        imageSmall: existing?.imageSmall ?? addition.card.imageSmall,
+        setName: existing?.setName ?? addition.card.setName,
+        cardNumber: existing?.cardNumber ?? addition.card.localNumber,
+        rarity: existing?.rarity ?? addition.card.rarity,
+        quantity: (existing?.quantity ?? 0) + addition.quantity,
+        condition: existing?.condition ?? 'Near Mint',
+        finish: existing?.finish ?? 'Normal',
+        updatedAt: savedAt,
+      } satisfies UserCollectionItem
+    })
+
+    await this.storage.upsertCollectionItems(savedItems)
+    await this.queueSyncChanges(savedItems.map((item) => ({
+      key: item.key,
+      updatedAt: item.updatedAt,
+      deleted: false,
+      item,
+    })))
+    return savedItems
   }
 
   async remove(key: string): Promise<void> {

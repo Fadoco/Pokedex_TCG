@@ -1,4 +1,9 @@
-import type { CardSearchResult, CatalogCard } from '../../interfaces/card'
+import type {
+  CardSearchResult,
+  CatalogCard,
+  CatalogSetSummary,
+  CatalogStorageSummary,
+} from '../../interfaces/card'
 import { catalogLanguages, isCatalogLanguage, type CatalogLanguage } from '../../interfaces/catalogLanguage'
 import type { CardApiAdapter, CatalogSyncResult } from './types'
 import { PokemonTcgAdapter } from './pokemonTcgAdapter'
@@ -17,6 +22,10 @@ export interface IllustrativeCardImage {
 interface CatalogStorage {
   searchCards(query: string, page: number, pageSize: number, language?: CatalogLanguage | 'all'): Promise<CardSearchResult>
   countCards(language?: CatalogLanguage | 'all'): Promise<number>
+  listCatalogSets?(language: CatalogLanguage | 'all'): Promise<CatalogSetSummary[]>
+  getCatalogStorageSummary?(language: CatalogLanguage): Promise<CatalogStorageSummary>
+  removeCatalogLanguage?(language: CatalogLanguage): Promise<void>
+  listCardsInSet?(source: CatalogCard['source'], setId: string, language: CatalogLanguage): Promise<CatalogCard[]>
   getPrintings?(source: CatalogCard['source'], id: string): Promise<CatalogCard[]>
   saveCards(cards: CatalogCard[], onProgress?: (processed: number, total: number) => void): Promise<void>
 }
@@ -179,6 +188,49 @@ export class CardCatalogService {
 
   countLocalCards(language: CatalogLanguage | 'all' = 'en') {
     return this.storage.countCards(language)
+  }
+
+  getCatalogStorageSummary(language: CatalogLanguage) {
+    if (!isCatalogLanguage(language)) throw new Error('O idioma do catálogo offline é inválido')
+    if (!this.storage.getCatalogStorageSummary) {
+      throw new Error('O armazenamento atual não permite consultar o catálogo offline')
+    }
+    return this.storage.getCatalogStorageSummary(language)
+  }
+
+  async removeLocalCatalog(language: CatalogLanguage) {
+    if (!isCatalogLanguage(language)) throw new Error('O idioma do catálogo offline é inválido')
+    if (!this.storage.removeCatalogLanguage) {
+      throw new Error('O armazenamento atual não permite remover o catálogo offline')
+    }
+
+    const cachePrefixes = [
+      `${CACHE_PREFIX}${language}:`,
+      `pokedex:card-detail:tcgdex:${language}:`,
+    ]
+    const cachedKeys: string[] = []
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key && cachePrefixes.some((prefix) => key.startsWith(prefix))) cachedKeys.push(key)
+    }
+    cachedKeys.forEach((key) => localStorage.removeItem(key))
+    localStorage.removeItem(`${ETAG_PREFIX}${language}`)
+    localStorage.removeItem(`${CONTENT_LENGTH_PREFIX}${language}`)
+    await this.storage.removeCatalogLanguage(language)
+  }
+
+  listCatalogSets(language: CatalogLanguage | 'all' = 'all') {
+    if (!this.storage.listCatalogSets) {
+      throw new Error('O armazenamento atual nao permite consultar as colecoes do catalogo')
+    }
+    return this.storage.listCatalogSets(language)
+  }
+
+  listCardsInSet(source: CatalogCard['source'], setId: string, language: CatalogLanguage) {
+    if (!this.storage.listCardsInSet) {
+      throw new Error('O armazenamento atual nao permite consultar cartas por colecao')
+    }
+    return this.storage.listCardsInSet(source, setId, language)
   }
 
   getPrintings(source: CatalogCard['source'], id: string) {

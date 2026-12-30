@@ -52,7 +52,7 @@ beforeEach(() => {
 afterEach(() => storage.clear())
 
 describe('CollectionService', () => {
-  it('paginates filtered collection results without returning the full collection', async () => {
+  it('loads filtered collection pages by cursor without repeating or skipping cards', async () => {
     await service.upsert({ ...item, cardId: 'card-1', name: 'Pikachu', quantity: 1 })
     await service.upsert({ ...item, cardId: 'card-2', name: 'Raichu', quantity: 3 })
     await service.upsert({ ...item, cardId: 'card-3', name: 'Bulbasaur', quantity: 2 })
@@ -62,14 +62,41 @@ describe('CollectionService', () => {
       condition: 'all',
       language: 'all',
       sort: 'name',
-      page: 1,
+      pageSize: 1,
+    })
+    const secondPage = await service.search({
+      query: 'a',
+      condition: 'all',
+      language: 'all',
+      sort: 'name',
+      cursor: firstPage.nextCursor,
+      pageSize: 1,
+    })
+    const thirdPage = await service.search({
+      query: 'a',
+      condition: 'all',
+      language: 'all',
+      sort: 'name',
+      cursor: secondPage.nextCursor,
       pageSize: 1,
     })
 
     expect(firstPage.items).toHaveLength(1)
-    expect(firstPage.totalCount).toBe(3)
     expect(firstPage.hasMore).toBe(true)
     expect(firstPage.items[0].name).toBe('Bulbasaur')
+    expect(secondPage.items[0].name).toBe('Pikachu')
+    expect(thirdPage.items[0].name).toBe('Raichu')
+    expect(thirdPage.hasMore).toBe(false)
+  })
+
+  it('rejects a page cursor created for a different sort order', async () => {
+    await service.upsert(item)
+
+    await expect(service.search({
+      sort: 'name',
+      cursor: { sort: 'recent', value: new Date().toISOString(), key: 'tcgdex:en:basep-1' },
+      pageSize: 1,
+    })).rejects.toThrow('cursor de paginação')
   })
 
   it('returns collection totals and languages from the complete local collection', async () => {
@@ -110,6 +137,77 @@ describe('CollectionService', () => {
     const saved = await service.upsert(item)
 
     expect(syncChanges.get(saved.key)).toMatchObject({ deleted: false, item: saved })
+  })
+
+  it('adds scanned copies without overwriting existing collection details', async () => {
+    await service.upsert({
+      ...item,
+      quantity: 2,
+      purchasePrice: 12,
+      purchaseCurrency: 'BRL',
+      notes: 'Manter anotação',
+      storageLocation: 'Pasta 2',
+    })
+    const scannedCard = {
+      id: item.cardId,
+      name: item.name,
+      localNumber: item.cardNumber,
+      language: 'en',
+      source: item.source,
+      types: [],
+      subtypes: [],
+      nationalPokedexNumbers: [],
+      evolvesTo: [],
+      abilities: [],
+      attacks: [],
+      weaknesses: [],
+      resistances: [],
+      raw: {},
+    } as const
+
+    const added = await service.addCopies([scannedCard, scannedCard])
+
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({
+      quantity: 4,
+      condition: 'Near Mint',
+      finish: 'Holo',
+      purchasePrice: 12,
+      purchaseCurrency: 'BRL',
+      notes: 'Manter anotação',
+      storageLocation: 'Pasta 2',
+    })
+    expect(syncChanges.get(added[0].key)?.item).toEqual(added[0])
+  })
+
+  it('creates new collection entries from reviewed scanned cards with safe defaults', async () => {
+    const scannedCard = {
+      id: 'new-card',
+      name: 'Snorlax',
+      localNumber: '',
+      language: 'en',
+      source: 'tcgdex' as const,
+      types: [],
+      subtypes: [],
+      nationalPokedexNumbers: [],
+      evolvesTo: [],
+      abilities: [],
+      attacks: [],
+      weaknesses: [],
+      resistances: [],
+      raw: {},
+    }
+
+    const added = await service.addCopies([scannedCard])
+
+    expect(added[0]).toMatchObject({
+      cardId: 'new-card',
+      name: 'Snorlax',
+      cardNumber: '',
+      quantity: 1,
+      condition: 'Near Mint',
+      finish: 'Normal',
+    })
   })
 
   it('applies remote items without creating another outgoing change', async () => {

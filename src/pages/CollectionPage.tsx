@@ -20,8 +20,15 @@ import { Virtuoso } from 'react-virtuoso'
 import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
 import { collectionService } from '../services/collectionService'
+import { cardCatalogService } from '../services/api/cardCatalogService'
+import { buildCollectionSetProgress } from '../services/collectionProgressService'
+import { tradeListService } from '../services/tradeListService'
+import { accountService } from '../services/firebase/firebaseClient'
+import { cloudShareService } from '../services/firebase/cloudShareService'
+import { shareService } from '../services/shareService'
 import type {
   CardCondition,
+  CollectionSearchCursor,
   CollectionSortMode,
   UserCollectionItem,
 } from '../interfaces/collection'
@@ -68,13 +75,17 @@ function updateStoredChoice<T extends string>(
 function CollectionCard({
   item,
   mode,
+  tradeQuantity,
   onEdit,
   onRemove,
+  onTradeChange,
 }: {
   item: UserCollectionItem
   mode: ViewMode
+  tradeQuantity: number
   onEdit: (item: UserCollectionItem) => void
   onRemove: (item: UserCollectionItem) => void
+  onTradeChange: (key: string, quantity: number, maxAvailable: number) => void
 }) {
   const navigate = useNavigate()
   return (
@@ -110,6 +121,29 @@ function CollectionCard({
           </button>
           <button type="button" className="album-remove" onClick={() => onRemove(item)}>Remover</button>
         </div>
+        {item.quantity > 1 && (
+          <div className="trade-quantity-control" aria-label={`Cópias extras disponíveis para troca de ${item.name}`}>
+            <span>{tradeQuantity} de {item.quantity - 1} extra(s) para troca</span>
+            <IonButton
+              size="small"
+              fill="clear"
+              aria-label={`Remover uma cópia de ${item.name} da lista de trocas`}
+              disabled={tradeQuantity === 0}
+              onClick={() => onTradeChange(item.key, tradeQuantity - 1, item.quantity - 1)}
+            >
+              −
+            </IonButton>
+            <IonButton
+              size="small"
+              fill="outline"
+              aria-label={`Adicionar uma cópia de ${item.name} à lista de trocas`}
+              disabled={tradeQuantity >= item.quantity - 1}
+              onClick={() => onTradeChange(item.key, tradeQuantity + 1, item.quantity - 1)}
+            >
+              +
+            </IonButton>
+          </div>
+        )}
       </div>
     </article>
   )
@@ -140,6 +174,10 @@ export function CollectionPage() {
   const [editingItem, setEditingItem] = useState<UserCollectionItem | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<UserCollectionItem | null>(null)
   const [filterStorageError, setFilterStorageError] = useState<string | null>(null)
+  const [progressOpen, setProgressOpen] = useState(false)
+  const [progressLanguage, setProgressLanguage] = useState('all')
+  const [tradeShareConfirmation, setTradeShareConfirmation] = useState(false)
+  const [tradeShareError, setTradeShareError] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
@@ -151,18 +189,37 @@ export function CollectionPage() {
       condition: conditionFilter,
       language: languageFilter,
       sort: sortMode,
-      page: pageParam,
+      cursor: pageParam ?? undefined,
       pageSize: collectionPageSize,
     }),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.page + 1 : undefined,
+    initialPageParam: null as CollectionSearchCursor | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
   })
   const summaryQuery = useQuery({
     queryKey: ['user-collection-summary'],
     queryFn: () => collectionService.getSummary(),
   })
+  const tradeQuery = useQuery({
+    queryKey: ['trade-quantities'],
+    queryFn: () => tradeListService.list(),
+  })
+  const progressQuery = useQuery({
+    queryKey: ['collection-set-progress'],
+    queryFn: async () => {
+      const [sets, collection] = await Promise.all([
+        cardCatalogService.listCatalogSets('all'),
+        collectionService.list(),
+      ])
+      return buildCollectionSetProgress(sets, collection)
+    },
+    enabled: progressOpen,
+    staleTime: 0,
+  })
   const removeMutation = useMutation({
-    mutationFn: async (key: string) => collectionService.remove(key),
+    mutationFn: async (key: string) => {
+      await collectionService.remove(key)
+      tradeListService.remove(key)
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
@@ -200,6 +257,34 @@ export function CollectionPage() {
       setEditingItem(null)
     },
   })
+  const tradeMutation = useMutation({
+    mutationFn: async ({ key, quantity, maxAvailable }: { key: string; quantity: number; maxAvailable: number }) => (
+      tradeListService.setQuantity(key, quantity, maxAvailable)
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['trade-quantities'] }),
+  })
+  const tradeShareMutation = useMutation({
+    mutationFn: async () => {
+      const currentItems = await collectionService.list()
+      const snapshot = shareService.createTradeSnapshot(currentItems, tradeQuery.data ?? {})
+      const user = accountService.currentUser()
+      if (user?.emailVerified) {
+        const link = await cloudShareService.create(snapshot, 'Lista de trocas')
+        await shareService.shareLink(link, 'Lista de trocas')
+        return
+      }
+      if (!shareService.canCreatePublicLink()) {
+        throw new Error('No app Android, entre e confirme uma conta CardDex para criar um link revogável de trocas.')
+      }
+      const link = shareService.createLink(snapshot)
+      await shareService.shareLink(link, 'Lista de trocas')
+    },
+    onSuccess: () => {
+      setTradeShareConfirmation(false)
+      setTradeShareError(null)
+    },
+    onError: (error: Error) => setTradeShareError(error.message),
+  })
   const items = collectionQuery.data?.pages.flatMap((page) => page.items) ?? emptyCollection
   const summary = summaryQuery.data
   const totalQuantity = summary?.totalQuantity ?? 0
@@ -207,6 +292,12 @@ export function CollectionPage() {
   const investedByCurrency = summary?.investedByCurrency ?? {}
   const uniqueCount = summary?.uniqueCount
   const filteredItems = items
+  const tradeQuantities = tradeQuery.data ?? {}
+  const tradeCardCount = Object.entries(tradeQuantities).filter(([, quantity]) => quantity > 0).length
+  const availableProgressLanguages = [...new Set((progressQuery.data ?? []).map((entry) => entry.language))].sort()
+  const visibleProgress = (progressQuery.data ?? []).filter((entry) => (
+    progressLanguage === 'all' || entry.language === progressLanguage
+  ))
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') return [['', filteredItems] as const]
@@ -273,6 +364,24 @@ export function CollectionPage() {
                 + Adicionar cartas
               </button>
             </section>
+
+            <div className="collection-feature-actions">
+              <IonButton fill="outline" onClick={() => setProgressOpen(true)}>Progresso por expansão</IonButton>
+              <IonButton
+                fill="outline"
+                disabled={tradeCardCount === 0 || tradeQuery.isError}
+                onClick={() => {
+                  setTradeShareError(null)
+                  setTradeShareConfirmation(true)
+                }}
+              >
+                Compartilhar trocas ({tradeCardCount})
+              </IonButton>
+              <IonButton fill="clear" onClick={() => navigate('/wishlist')}>Checklist de faltantes</IonButton>
+            </div>
+            {tradeQuery.isError && <p className="form-error" role="alert">{tradeQuery.error.message}</p>}
+            {tradeShareError && <p className="form-error" role="alert">{tradeShareError}</p>}
+            {tradeMutation.isError && <p className="form-error" role="alert">{tradeMutation.error.message}</p>}
 
             <section className="collection-stats">
               <article><strong>{totalQuantity.toLocaleString('pt-BR')}</strong><span>Exemplares</span></article>
@@ -391,8 +500,14 @@ export function CollectionPage() {
                             key={item.key}
                             item={item}
                             mode={viewMode}
+                            tradeQuantity={Math.min(tradeQuantities[item.key] ?? 0, Math.max(0, item.quantity - 1))}
                             onEdit={setEditingItem}
                             onRemove={setPendingRemoval}
+                            onTradeChange={(key, quantity, maxAvailable) => tradeMutation.mutate({
+                              key,
+                              quantity,
+                              maxAvailable,
+                            })}
                           />
                         ))}
                       </div>
@@ -446,6 +561,64 @@ export function CollectionPage() {
           )}
         </IonContent>
       </IonModal>
+
+      <IonModal isOpen={progressOpen} onDidDismiss={() => setProgressOpen(false)}>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Progresso por expansão</IonTitle>
+            <IonButton slot="end" fill="clear" onClick={() => setProgressOpen(false)}>Fechar</IonButton>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <p className="source-note">O cálculo compara cartas únicas da sua coleção com os idiomas e expansões baixados neste dispositivo.</p>
+          {progressQuery.isLoading ? (
+            <div className="loading-state"><IonSpinner name="crescent" /><span>Calculando progresso local...</span></div>
+          ) : progressQuery.isError ? (
+            <p className="form-error" role="alert">{progressQuery.error.message}</p>
+          ) : progressQuery.data?.length ? (
+            <>
+              <IonSelect label="Idioma" value={progressLanguage} interface="popover" onIonChange={(event) => setProgressLanguage(String(event.detail.value))}>
+                <IonSelectOption value="all">Todos</IonSelectOption>
+                {availableProgressLanguages.map((language) => (
+                  <IonSelectOption key={language} value={language}>{language.toUpperCase()}</IonSelectOption>
+                ))}
+              </IonSelect>
+              <div className="set-progress-list">
+                {visibleProgress.map((entry) => (
+                  <article className="set-progress-card" key={`${entry.source}:${entry.language}:${entry.setName}`}>
+                    <div>
+                      <strong>{entry.setName}</strong>
+                      <span>{entry.language.toUpperCase()} · {entry.ownedCards}/{entry.totalCards} cartas · {entry.missingCards} faltantes</span>
+                    </div>
+                    <strong>{entry.percentage}%</strong>
+                    <progress value={entry.percentage} max="100" aria-label={`${entry.percentage}% de ${entry.setName} em ${entry.language}`} />
+                  </article>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="empty-state">
+              <h2>Catálogo ainda não baixado</h2>
+              <p>Baixe idiomas no catálogo para calcular a conclusão das expansões.</p>
+              <IonButton onClick={() => navigate('/settings')}>Abrir configurações</IonButton>
+            </div>
+          )}
+        </IonContent>
+      </IonModal>
+
+      <IonAlert
+        isOpen={tradeShareConfirmation}
+        header="Compartilhar lista de trocas?"
+        message="O link será público para quem o receber e incluirá somente as cartas e a quantidade extra oferecida. Preços pagos, notas, localização e dados do perfil não serão enviados. Com conta confirmada, o link expira em 30 dias e pode ser revogado; no site público sem conta, o link direto não tem revogação."
+        buttons={[
+          { text: 'Cancelar', role: 'cancel', handler: () => setTradeShareConfirmation(false) },
+          {
+            text: 'Criar e compartilhar',
+            handler: () => tradeShareMutation.mutate(),
+          },
+        ]}
+        onDidDismiss={() => setTradeShareConfirmation(false)}
+      />
 
       <IonAlert
         isOpen={pendingRemoval !== null}

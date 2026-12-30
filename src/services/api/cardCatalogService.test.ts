@@ -7,9 +7,11 @@ import { CardCatalogService } from './cardCatalogService'
 const memoryStorage = new Map<string, string>()
 
 vi.stubGlobal('localStorage', {
+  get length() { return memoryStorage.size },
   getItem: (key: string) => memoryStorage.get(key) ?? null,
   setItem: (key: string, value: string) => memoryStorage.set(key, value),
   removeItem: (key: string) => memoryStorage.delete(key),
+  key: (index: number) => [...memoryStorage.keys()][index] ?? null,
 })
 
 afterEach(() => {
@@ -27,6 +29,8 @@ function createStorage(count = 0) {
       source: 'tcgdex',
     } satisfies CardSearchResult),
     saveCards: vi.fn().mockResolvedValue(undefined),
+    getCatalogStorageSummary: vi.fn().mockResolvedValue({ cardCount: 0, setCount: 0 }),
+    removeCatalogLanguage: vi.fn().mockResolvedValue(undefined),
   }
 }
 
@@ -248,6 +252,39 @@ describe('CardCatalogService', () => {
     const service = new CardCatalogService([adapter], createStorage(42))
 
     await expect(service.hasCatalogUpdates()).resolves.toBe(false)
+  })
+
+  it('reports offline catalog counts for a selected language', async () => {
+    const storage = createStorage()
+    storage.getCatalogStorageSummary.mockResolvedValue({ cardCount: 120, setCount: 4 })
+    const service = new CardCatalogService([], storage)
+
+    await expect(service.getCatalogStorageSummary('pt')).resolves.toEqual({
+      cardCount: 120,
+      setCount: 4,
+    })
+    expect(storage.getCatalogStorageSummary).toHaveBeenCalledWith('pt')
+  })
+
+  it('removes only the selected language catalog and its local catalog caches', async () => {
+    const storage = createStorage()
+    const service = new CardCatalogService([], storage)
+    memoryStorage.set('pokedex:card-search:en:pikachu:1:24', '{}')
+    memoryStorage.set('pokedex:card-detail:tcgdex:en:base1-1', '{}')
+    memoryStorage.set('pokedex:tcgdex-etag:en', 'etag')
+    memoryStorage.set('pokedex:tcgdex-content-length:en', '100')
+    memoryStorage.set('pokedex:card-search:pt:pikachu:1:24', '{}')
+    memoryStorage.set('carddex:profile', '{}')
+
+    await service.removeLocalCatalog('en')
+
+    expect(storage.removeCatalogLanguage).toHaveBeenCalledWith('en')
+    expect(memoryStorage.has('pokedex:card-search:en:pikachu:1:24')).toBe(false)
+    expect(memoryStorage.has('pokedex:card-detail:tcgdex:en:base1-1')).toBe(false)
+    expect(memoryStorage.has('pokedex:tcgdex-etag:en')).toBe(false)
+    expect(memoryStorage.has('pokedex:tcgdex-content-length:en')).toBe(false)
+    expect(memoryStorage.has('pokedex:card-search:pt:pikachu:1:24')).toBe(true)
+    expect(memoryStorage.has('carddex:profile')).toBe(true)
   })
 
   it('uses the saved local catalog when TCGdex returns not-modified', async () => {

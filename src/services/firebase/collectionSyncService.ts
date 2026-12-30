@@ -32,8 +32,21 @@ export function cloudSyncErrorMessage(error: unknown, fallback = 'Falha ao sincr
   const code = typeof error === 'object' && error !== null && 'code' in error
     ? error.code
     : undefined
-  if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+  const normalizedCode = typeof code === 'string' ? code.replace(/^(?:firestore|auth)\//, '') : ''
+  if (normalizedCode === 'permission-denied') {
     return 'Permissão negada pelo Firebase. As regras publicadas do Firestore precisam estar atualizadas para esta versão do CardDex.'
+  }
+  if (['unauthenticated', 'user-token-expired', 'id-token-expired', 'invalid-user-token'].includes(normalizedCode)) {
+    return 'A sessão do Firebase expirou. Entre novamente e confirme o email para sincronizar.'
+  }
+  if (['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(normalizedCode)) {
+    return 'O Firebase está indisponível ou sem conexão. As alterações continuam salvas neste dispositivo; verifique a internet e tente novamente.'
+  }
+  if (normalizedCode === 'failed-precondition') {
+    return 'O Firebase recusou a consulta por uma configuração ausente. Verifique as regras e os índices publicados antes de tentar novamente.'
+  }
+  if (normalizedCode === 'resource-exhausted') {
+    return 'O limite temporário do Firebase foi atingido. Aguarde um pouco e tente sincronizar novamente.'
   }
   return error instanceof Error ? error.message : fallback
 }

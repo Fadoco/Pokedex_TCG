@@ -141,6 +141,18 @@ describe('cloudSyncErrorMessage', () => {
   it('preserves other Firebase errors', () => {
     expect(cloudSyncErrorMessage(new Error('Falha de rede'))).toBe('Falha de rede')
   })
+
+  it('explains connectivity and authentication failures without losing local changes', () => {
+    expect(cloudSyncErrorMessage({ code: 'firestore/unavailable' })).toContain(
+      'continuam salvas neste dispositivo',
+    )
+    expect(cloudSyncErrorMessage({ code: 'auth/network-request-failed' })).toContain('continuam salvas neste dispositivo')
+    expect(cloudSyncErrorMessage({ code: 'auth/user-token-expired' })).toContain('Entre novamente')
+  })
+
+  it('points configuration failures to published rules and indexes', () => {
+    expect(cloudSyncErrorMessage({ code: 'failed-precondition' })).toContain('regras e os índices')
+  })
 })
 
 describe('CollectionSyncService revision migration', () => {

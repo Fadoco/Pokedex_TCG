@@ -47,6 +47,19 @@ export interface CatalogCard {
   raw: unknown
 }
 
+export interface CatalogSetSummary {
+  source: CatalogCard['source']
+  setId: string
+  setName: string
+  language: string
+  totalCards: number
+}
+
+export interface CatalogStorageSummary {
+  cardCount: number
+  setCount: number
+}
+
 export type CardReference = Pick<CatalogCard, 'source' | 'id' | 'language'>
 
 export interface CatalogCardGroup {

@@ -15,6 +15,7 @@ export interface SharedCard {
 export interface ShareSnapshot {
   version: 1
   createdAt: string
+  title?: string
   profile?: {
     name?: string
     nickname?: string

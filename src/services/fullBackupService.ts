@@ -8,13 +8,15 @@ import { isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { collectionService } from './collectionService'
 import { collectorProfileService } from './collectorProfileService'
 import { favoritesService } from './favoritesService'
+import { wishlistService } from './wishlistService'
+import { tradeListService, type TradeQuantities } from './tradeListService'
 import { comparisonService } from './comparisonService'
 import { profileMediaService, type ProfileMediaBackupEntry, type ProfileMediaKey } from './profileMediaService'
 import { cardImageService, type CardImageBackupEntry } from './cardImageService'
 import { useAppStore } from '../store/appStore'
 
 const BACKUP_FORMAT = 'carddex-full-backup'
-const BACKUP_VERSION = 3
+const BACKUP_VERSION = 4
 const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024
 const MAX_EXPANDED_BYTES = 250 * 1024 * 1024
 
@@ -48,6 +50,8 @@ interface FullBackupManifest {
   collection: CollectionBackupV1
   profile: CollectorProfile
   favorites: FavoriteCard[]
+  wishlist: FavoriteCard[]
+  tradeQuantities: TradeQuantities
   comparison: ComparisonCard[]
   preferences: AppPreferences
   profileMedia: Array<BackupMediaReference & { key: ProfileMediaKey }>
@@ -70,6 +74,14 @@ export interface FullBackupDependencies {
   favorites: {
     list(): FavoriteCard[]
     replace(favorites: FavoriteCard[]): FavoriteCard[]
+  }
+  wishlist: {
+    list(): FavoriteCard[]
+    replace(wishlist: FavoriteCard[]): FavoriteCard[]
+  }
+  trades: {
+    list(): TradeQuantities
+    replace(quantities: TradeQuantities): TradeQuantities
   }
   comparison: {
     list(): ComparisonCard[]
@@ -142,6 +154,12 @@ function isFavorite(value: unknown): value is FavoriteCard {
     && typeof value.addedAt === 'string'
 }
 
+function isTradeQuantities(value: unknown): value is TradeQuantities {
+  return isRecord(value) && Object.entries(value).every(([key, quantity]) => (
+    key.length > 0 && key.length <= 400 && Number.isInteger(quantity) && Number(quantity) > 0
+  ))
+}
+
 function isComparison(value: unknown): value is ComparisonCard {
   return isRecord(value)
     && typeof value.id === 'string'
@@ -209,7 +227,7 @@ function validateManifest(value: unknown): FullBackupManifest {
   const cardImageValues = isRecord(value) && Array.isArray(value.cardImages) ? value.cardImages : []
   if (!isRecord(value)
     || value.format !== BACKUP_FORMAT
-    || (value.version !== 2 && value.version !== BACKUP_VERSION)
+    || (value.version !== 2 && value.version !== 3 && value.version !== BACKUP_VERSION)
     || typeof value.exportedAt !== 'string'
     || !Number.isFinite(Date.parse(value.exportedAt))
     || !isRecord(value.collection)
@@ -229,7 +247,12 @@ function validateManifest(value: unknown): FullBackupManifest {
     || typeof value.preferences.onboardingComplete !== 'boolean'
     || !Array.isArray(value.profileMedia)
     || !Array.isArray(value.cardImages)
-    || (value.version === BACKUP_VERSION && !Array.isArray(value.pendingCollectionSyncChanges))) {
+    || ((value.version === 3 || value.version === BACKUP_VERSION)
+      && !Array.isArray(value.pendingCollectionSyncChanges))
+    || (value.version === BACKUP_VERSION
+      && (!Array.isArray(value.wishlist)
+        || !value.wishlist.every(isFavorite)
+        || !isTradeQuantities(value.tradeQuantities)))) {
     throw new Error('O arquivo não é um backup completo CardDex compatível')
   }
   const profileMedia = profileMediaValues.filter(isProfileMediaReference)
@@ -255,6 +278,8 @@ function validateManifest(value: unknown): FullBackupManifest {
     },
     profile: value.profile,
     favorites: value.favorites,
+    wishlist: value.version === BACKUP_VERSION ? value.wishlist as FavoriteCard[] : [],
+    tradeQuantities: value.version === BACKUP_VERSION ? value.tradeQuantities as TradeQuantities : {},
     comparison: value.comparison,
     preferences: {
       theme: value.preferences.theme,
@@ -275,6 +300,8 @@ export class FullBackupService {
       collection: collectionService,
       profile: collectorProfileService,
       favorites: favoritesService,
+      wishlist: wishlistService,
+      trades: tradeListService,
       comparison: comparisonService,
       preferences: {
         read: () => {
@@ -340,6 +367,8 @@ export class FullBackupService {
       collection,
       profile: this.dependencies.profile.get(),
       favorites: this.dependencies.favorites.list(),
+      wishlist: this.dependencies.wishlist.list(),
+      tradeQuantities: this.dependencies.trades.list(),
       comparison: this.dependencies.comparison.list(),
       preferences: this.dependencies.preferences.read(),
       profileMedia: profileReferences,
@@ -392,6 +421,16 @@ export class FullBackupService {
     )
     manifest.favorites.forEach((favorite) => mergedFavorites.set(favorite.key, favorite))
     this.dependencies.favorites.replace([...mergedFavorites.values()])
+    const mergedWishlist = new Map(
+      this.dependencies.wishlist.list().map((entry) => [entry.key, entry]),
+    )
+    manifest.wishlist.forEach((entry) => mergedWishlist.set(entry.key, entry))
+    this.dependencies.wishlist.replace([...mergedWishlist.values()])
+    const mergedTradeQuantities = { ...this.dependencies.trades.list() }
+    for (const [key, quantity] of Object.entries(manifest.tradeQuantities)) {
+      mergedTradeQuantities[key] = Math.max(mergedTradeQuantities[key] ?? 0, quantity)
+    }
+    this.dependencies.trades.replace(mergedTradeQuantities)
     this.dependencies.comparison.replace(manifest.comparison)
     this.dependencies.preferences.write(manifest.preferences)
     await this.dependencies.profileMedia.importAll(profileImages)

@@ -18,10 +18,22 @@ export function CloudSyncBootstrap({ databaseReady }: { databaseReady: boolean }
     let stopServices: () => void = () => {}
     let unsubscribe = () => {}
 
-    const report = (scope: 'collection' | 'personal', status: CloudSyncStatus, message?: string) => {
+    const report = (
+      scope: 'collection' | 'personal',
+      status: CloudSyncStatus,
+      message?: string,
+      uid = user?.uid,
+    ) => {
       if (status === 'error') console.error(`CardDex ${scope} cloud sync:`, message)
+      if (uid && status === 'synced') {
+        try {
+          localStorage.setItem(`carddex:cloud-sync:last-success:${uid}:${scope}`, new Date().toISOString())
+        } catch (error) {
+          console.error('CardDex cloud sync status could not be saved:', error)
+        }
+      }
       window.dispatchEvent(new CustomEvent('pokedex:cloud-sync-status', {
-        detail: { scope, status, message },
+        detail: { scope, status, message, uid },
       }))
     }
 
@@ -46,22 +58,29 @@ export function CloudSyncBootstrap({ databaseReady }: { databaseReady: boolean }
         const stop: Array<() => void> = []
         if (services[0]) {
           services[0].collectionSyncService.start(account.uid, (status, message) => {
-            report('collection', status, message)
+            report('collection', status, message, account.uid)
           }, () => {
             void queryClient.invalidateQueries({ queryKey: ['user-collection'] })
+            void queryClient.invalidateQueries({ queryKey: ['user-collection-page'] })
+            void queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] })
             void queryClient.invalidateQueries({ queryKey: ['home-stats'] })
           })
           stop.push(() => services[0]?.collectionSyncService.stop())
         }
         if (services[1]) {
           services[1].personalDataSyncService.start(account.uid, (status, message) => {
-            report('personal', status, message)
+            report('personal', status, message, account.uid)
           })
           stop.push(() => services[1]?.personalDataSyncService.stop())
         }
         stopServices = () => stop.forEach((stopService) => stopService())
       } catch (error) {
-        report('personal', 'error', error instanceof Error ? error.message : 'Falha ao carregar a sincronização.')
+        report(
+          'personal',
+          'error',
+          error instanceof Error ? error.message : 'Falha ao carregar a sincronização.',
+          account.uid,
+        )
       }
     }
 

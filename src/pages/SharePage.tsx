@@ -93,8 +93,8 @@ export function SharePage() {
       <IonHeader><IonToolbar><IonTitle>CardDex compartilhado</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding">
         <header className="shared-hero">
-          <span className="eyebrow">ÁLBUM COMPARTILHADO</span>
-          <h1>{profile?.name ?? profile?.nickname ?? (snapshot.card ? snapshot.card.name : 'Coleção CardDex')}</h1>
+          <span className="eyebrow">{snapshot.title === 'Lista de trocas' ? 'CARTAS DISPONÍVEIS PARA TROCA' : 'ÁLBUM COMPARTILHADO'}</span>
+          <h1>{profile?.name ?? profile?.nickname ?? (snapshot.card ? snapshot.card.name : snapshot.title ?? 'Coleção CardDex')}</h1>
           {profile?.nickname && <p>@{profile.nickname}</p>}
           {profile?.bio && <p className="shared-bio">{profile.bio}</p>}
           {profile?.favoritePokemon && <span className="shared-favorite">Pokémon favorito: {profile.favoritePokemon}</span>}
@@ -125,7 +125,7 @@ export function SharePage() {
         {snapshot.collection && (
           <section className="shared-collection">
             <div className="profile-section-heading">
-              <div><span className="eyebrow">COLEÇÃO PÚBLICA</span><h2>{cards.length.toLocaleString('pt-BR')} cartas</h2></div>
+              <div><span className="eyebrow">{snapshot.title === 'Lista de trocas' ? 'LISTA PÚBLICA DE TROCAS' : 'COLEÇÃO PÚBLICA'}</span><h2>{cards.length.toLocaleString('pt-BR')} cartas</h2></div>
             </div>
             <div className="shared-card-grid">
               {cards.map((card, index) => (
