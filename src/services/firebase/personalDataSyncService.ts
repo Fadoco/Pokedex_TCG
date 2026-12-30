@@ -14,7 +14,7 @@ import { collectorProfileService, type CollectorProfileField } from '../collecto
 import { favoritesService } from '../favoritesService'
 import { useAppStore } from '../../store/appStore'
 import { getFirebaseClient } from './firebaseClient'
-import type { CloudSyncStatus } from './collectionSyncService'
+import { cloudSyncErrorMessage, type CloudSyncStatus } from './collectionSyncService'
 
 type PersonalDataKind = 'profile' | 'favorites' | 'preferences'
 type Theme = 'dark' | 'light'
@@ -247,7 +247,7 @@ class PersonalDataSyncService {
   }
 
   private reportError(error: unknown) {
-    const message = error instanceof Error ? error.message : 'Falha ao sincronizar dados pessoais.'
+    const message = cloudSyncErrorMessage(error, 'Falha ao sincronizar dados pessoais.')
     this.statusCallback?.('error', message)
   }
 

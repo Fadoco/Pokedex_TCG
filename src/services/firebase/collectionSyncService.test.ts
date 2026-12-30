@@ -83,7 +83,7 @@ vi.mock('../collectionService', () => ({
   },
 }))
 
-import { collectionSyncService } from './collectionSyncService'
+import { cloudSyncErrorMessage, collectionSyncService } from './collectionSyncService'
 
 function card(key: string, updatedAt: string): UserCollectionItem {
   const [, language, cardId] = key.split(':')
@@ -130,6 +130,18 @@ function setLocalStorage(initialValues: Array<[string, string]> = []) {
   })
   return values
 }
+
+describe('cloudSyncErrorMessage', () => {
+  it('explains Firebase permission failures in Portuguese', () => {
+    expect(cloudSyncErrorMessage({ code: 'permission-denied' })).toContain(
+      'regras publicadas do Firestore precisam estar atualizadas',
+    )
+  })
+
+  it('preserves other Firebase errors', () => {
+    expect(cloudSyncErrorMessage(new Error('Falha de rede'))).toBe('Falha de rede')
+  })
+})
 
 describe('CollectionSyncService revision migration', () => {
   beforeEach(() => {

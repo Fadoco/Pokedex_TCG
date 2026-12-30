@@ -2829,8 +2829,26 @@ ion-modal.android-update-modal::part(backdrop) {
 }
 
 .cloud-sync-control ion-checkbox {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   --size: 19px;
+  --white-space: normal;
   font-size: 0.8125rem;
+}
+
+.cloud-sync-control ion-checkbox::part(label) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.cloud-sync-control ion-button {
+  width: 100%;
+  max-width: 100%;
+}
+
+.cloud-sync-control ion-button::part(native) {
+  white-space: normal;
 }
 
 .cloud-sync-control .source-note,

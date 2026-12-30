@@ -4,6 +4,7 @@ import { closeOutline, downloadOutline, sparklesOutline } from 'ionicons/icons'
 import { Capacitor } from '@capacitor/core'
 import {
   checkForAndroidUpdate,
+  downloadAndInstallAndroidUpdate,
   openAndroidUpdateDownload,
   type AndroidUpdate,
 } from '../services/update/androidUpdateService'
@@ -24,6 +25,7 @@ function errorMessage(error: unknown) {
 export function AndroidUpdateNotice() {
   const [update, setUpdate] = useState<AndroidUpdate | null>(isPreview ? previewUpdate : null)
   const [migrationRequired, setMigrationRequired] = useState(false)
+  const [isDownloading, setIsDownloading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -64,22 +66,30 @@ export function AndroidUpdateNotice() {
   }, [])
 
   const downloadUpdate = async () => {
-    if (!update) return
+    if (!update || isDownloading) return
     if (isPreview) {
       setUpdate(null)
       return
     }
+    setIsDownloading(true)
+    setError(null)
     try {
-      await openAndroidUpdateDownload(update)
+      if (migrationRequired) {
+        await openAndroidUpdateDownload(update)
+      } else {
+        await downloadAndInstallAndroidUpdate(update)
+      }
       setUpdate(null)
       setMigrationRequired(false)
     } catch (caught) {
       setError(errorMessage(caught))
-      setUpdate(null)
+    } finally {
+      setIsDownloading(false)
     }
   }
 
   const dismissUpdate = () => {
+    if (isDownloading) return
     setUpdate(null)
     setMigrationRequired(false)
   }
@@ -98,6 +108,7 @@ export function AndroidUpdateNotice() {
               className="android-update-close"
               type="button"
               aria-label="Fechar aviso de atualização"
+              disabled={isDownloading}
               onClick={dismissUpdate}
             >
               <IonIcon icon={closeOutline} aria-hidden="true" />
@@ -147,15 +158,28 @@ export function AndroidUpdateNotice() {
               </p>
             )}
 
-            <IonButton className="android-update-download" expand="block" onClick={() => { void downloadUpdate() }}>
+            <IonButton
+              className="android-update-download"
+              expand="block"
+              disabled={isDownloading}
+              onClick={() => { void downloadUpdate() }}
+            >
               <IonIcon slot="start" icon={downloadOutline} aria-hidden="true" />
-              Baixar atualização
+              {isDownloading ? 'Preparando atualização...' : migrationRequired ? 'Baixar APK para migração' : 'Baixar e instalar'}
             </IonButton>
-            <IonButton className="android-update-later" fill="clear" expand="block" onClick={dismissUpdate}>
+            <IonButton
+              className="android-update-later"
+              fill="clear"
+              expand="block"
+              disabled={isDownloading}
+              onClick={dismissUpdate}
+            >
               Agora não
             </IonButton>
             <p className="android-update-footnote">
-              O download abre no navegador. Depois, abra o APK e confirme a instalação no Android.
+              {migrationRequired
+                ? 'Esta migração abre o APK fora do app para que ele continue disponível após desinstalar a build de teste.'
+                : 'O CardDex baixa o APK oficial e abre o instalador do Android. Confirme a instalação na tela do sistema.'}
             </p>
           </section>
         )}

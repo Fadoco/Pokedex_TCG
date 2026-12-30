@@ -62,7 +62,7 @@ Para compilar para dispositivos, configure os toolchains nativos e use `npm run 
 ### Atualizações Android por APK
 
 - Cada push para `main` pode gerar um APK assinado e publicar uma nova GitHub Release. O app Android verifica releases ao iniciar e ao voltar para primeiro plano, no máximo a cada seis horas; também oferece verificação manual em Configurações, mostrando as versões instalada e disponível. Não é uma notificação do sistema enquanto o app está fechado.
-- Ao encontrar uma versão nova, o app abre o download no navegador. O Android exige que a pessoa confirme a instalação; o app não instala atualizações silenciosamente.
+- Ao encontrar uma versão nova, a pessoa pode iniciar o download do APK oficial dentro do app; o CardDex valida o pacote e a versão e abre o instalador do Android, que exige confirmação. Na primeira vez, o Android também pode pedir autorização para instalar apps baixados pelo CardDex. O app não instala atualizações silenciosamente. Na migração única de uma build de teste, o APK continua sendo baixado fora do armazenamento privado do app para não ser apagado ao desinstalar a build antiga.
 - Inclua a pasta-fonte `android/` no repositório antes de ativar o workflow; os arquivos gerados de build, configuração local e chaves são ignorados.
 - Antes do primeiro push que execute o workflow, configure os segredos `CARDDEX_ANDROID_KEYSTORE_BASE64`, `CARDDEX_ANDROID_KEYSTORE_PASSWORD`, `CARDDEX_ANDROID_KEY_ALIAS` e `CARDDEX_ANDROID_KEY_PASSWORD` em **Settings → Secrets and variables → Actions**.
 - Gere uma chave de assinatura própria fora do repositório, guarde uma cópia segura e não a perca:

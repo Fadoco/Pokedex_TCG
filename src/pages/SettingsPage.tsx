@@ -25,6 +25,7 @@ import { adminService } from '../services/firebase/adminService'
 import { fullBackupService } from '../services/fullBackupService'
 import {
   checkForAndroidUpdate,
+  downloadAndInstallAndroidUpdate,
   getCurrentAndroidVersion,
   openAndroidUpdateDownload,
   type AndroidUpdate,
@@ -44,6 +45,7 @@ export function SettingsPage() {
   const [updateStatus, setUpdateStatus] = useState<string | null>(null)
   const [updateError, setUpdateError] = useState<string | null>(null)
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false)
+  const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false)
   const backupInput = useRef<HTMLInputElement>(null)
   const queryClient = useQueryClient()
   const theme = useAppStore((state) => state.theme)
@@ -155,11 +157,20 @@ export function SettingsPage() {
   const downloadAndroidUpdate = async () => {
     if (!androidUpdate) return
     setUpdateError(null)
+    setIsDownloadingUpdate(true)
     try {
-      await openAndroidUpdateDownload(androidUpdate)
-      setUpdateStatus('O download abriu no navegador. Abra o APK baixado e confirme a instalação no Android.')
+      if (migrationRequired) {
+        await openAndroidUpdateDownload(androidUpdate)
+        setUpdateStatus('O APK abriu no navegador. Depois de fazer backup e desinstalar a build de teste, abra o arquivo e confirme a instalação.')
+      } else {
+        setUpdateStatus('Baixando o APK oficial no aparelho...')
+        await downloadAndInstallAndroidUpdate(androidUpdate)
+        setUpdateStatus('O instalador do Android foi aberto. Confirme a instalação na tela do sistema.')
+      }
     } catch (error) {
       setUpdateError(updateErrorMessage(error))
+    } finally {
+      setIsDownloadingUpdate(false)
     }
   }
 
@@ -210,11 +221,16 @@ export function SettingsPage() {
                 <IonLabel className="ion-text-wrap">Atualizações do app</IonLabel>
               </IonItem>
               <div slot="content" className="settings-accordion-content">
-                <p className="source-note">O CardDex verifica novas versões publicadas no GitHub. O Android sempre pedirá confirmação para instalar o APK.</p>
+                <p className="source-note">O CardDex verifica novas versões publicadas no GitHub e baixa o APK oficial no aparelho. O Android sempre pedirá confirmação para instalar.</p>
                 <p className="source-note" role="status">
                   Versão instalada: {currentAndroidVersion.versionName} (código {currentAndroidVersion.versionCode}).
                 </p>
-                <IonButton expand="block" fill="outline" disabled={isCheckingUpdate} onClick={() => void checkAndroidUpdate()}>
+                <IonButton
+                  expand="block"
+                  fill="outline"
+                  disabled={isCheckingUpdate || isDownloadingUpdate}
+                  onClick={() => void checkAndroidUpdate()}
+                >
                   {isCheckingUpdate ? 'Verificando...' : 'Verificar atualizações'}
                 </IonButton>
                 {androidUpdate && (
@@ -222,8 +238,14 @@ export function SettingsPage() {
                     <p className="success-note">
                       {androidUpdate.versionName} (código {androidUpdate.versionCode}) está disponível.
                     </p>
-                    <IonButton expand="block" onClick={() => void downloadAndroidUpdate()}>
-                      {migrationRequired ? 'Baixar APK oficial para migração' : 'Baixar atualização'}
+                    <IonButton
+                      expand="block"
+                      disabled={isDownloadingUpdate}
+                      onClick={() => void downloadAndroidUpdate()}
+                    >
+                      {isDownloadingUpdate
+                        ? 'Baixando atualização...'
+                        : migrationRequired ? 'Baixar APK oficial para migração' : 'Baixar e instalar atualização'}
                     </IonButton>
                   </>
                 )}

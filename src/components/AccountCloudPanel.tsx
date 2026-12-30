@@ -10,7 +10,11 @@ import {
 } from '@ionic/react'
 import type { User } from 'firebase/auth'
 import { accountService, isFirebaseConfigured } from '../services/firebase/firebaseClient'
-import { collectionSyncService, type CloudSyncStatus } from '../services/firebase/collectionSyncService'
+import {
+  cloudSyncErrorMessage,
+  collectionSyncService,
+  type CloudSyncStatus,
+} from '../services/firebase/collectionSyncService'
 import { cloudShareService, type CloudShare } from '../services/firebase/cloudShareService'
 import { friendService, type FriendRequest } from '../services/firebase/friendService'
 import { personalDataSyncService } from '../services/firebase/personalDataSyncService'
@@ -19,7 +23,7 @@ const syncPreferenceKey = (uid: string) => `pokedex:cloud-sync:enabled:${uid}`
 const personalSyncPreferenceKey = (uid: string) => `pokedex:cloud-data-sync:enabled:${uid}`
 
 function messageFrom(error: unknown) {
-  return error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
+  return cloudSyncErrorMessage(error, 'Não foi possível concluir a operação.')
 }
 
 function shortUid(uid: string) {
@@ -321,6 +325,7 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                       {syncMessage || (syncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
                     </p>
                     <IonButton
+                      expand="block"
                       size="small"
                       fill="outline"
                       disabled={busy || syncStatus === 'syncing'}
@@ -355,6 +360,7 @@ export function AccountCloudPanel({ onUserChange }: { onUserChange: (user: User 
                       {personalSyncMessage || (personalSyncStatus === 'idle' ? 'Aguardando sincronização.' : '')}
                     </p>
                     <IonButton
+                      expand="block"
                       size="small"
                       fill="outline"
                       disabled={busy || personalSyncStatus === 'syncing'}

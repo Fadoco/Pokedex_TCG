@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 const releaseEndpoint = 'https://api.github.com/repos/Fadoco/Pokedex_TCG/releases/latest'
 const releaseTagPrefix = 'carddex-build-'
@@ -6,6 +6,12 @@ const apkAssetName = 'carddex.apk'
 const firstReleaseVersionCode = 1001
 const currentVersionCode = Number(import.meta.env.VITE_ANDROID_VERSION_CODE ?? '1')
 const currentVersionName = import.meta.env.VITE_ANDROID_VERSION_NAME?.trim() || '1.0'
+
+interface AndroidApkUpdaterPlugin {
+  downloadAndInstall(options: { url: string; versionCode: number }): Promise<void>
+}
+
+const androidApkUpdater = registerPlugin<AndroidApkUpdaterPlugin>('AndroidApkUpdater')
 
 export interface AndroidUpdate {
   versionCode: number
@@ -96,4 +102,23 @@ export async function openAndroidUpdateDownload(update: AndroidUpdate): Promise<
 
   const { Browser } = await import('@capacitor/browser')
   await Browser.open({ url: update.downloadUrl })
+}
+
+export async function downloadAndInstallAndroidUpdate(update: AndroidUpdate): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    throw new Error('A instalação de atualização está disponível somente no app Android.')
+  }
+  if (!Number.isSafeInteger(update.versionCode) || update.versionCode < 1) {
+    throw new Error('O código da atualização é inválido.')
+  }
+
+  const expectedUrl = `https://github.com/Fadoco/Pokedex_TCG/releases/download/${releaseTagPrefix}${update.versionCode}/${apkAssetName}`
+  if (update.downloadUrl !== expectedUrl) {
+    throw new Error('O endereço do APK não corresponde à publicação oficial do CardDex.')
+  }
+
+  await androidApkUpdater.downloadAndInstall({
+    url: update.downloadUrl,
+    versionCode: update.versionCode,
+  })
 }

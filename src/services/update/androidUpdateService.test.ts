@@ -1,7 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkForAndroidUpdate, getCurrentAndroidVersion } from './androidUpdateService'
+import {
+  checkForAndroidUpdate,
+  downloadAndInstallAndroidUpdate,
+  getCurrentAndroidVersion,
+} from './androidUpdateService'
+
+const testState = vi.hoisted(() => ({
+  isNativePlatform: false,
+  platform: 'web',
+  updater: { downloadAndInstall: vi.fn() },
+}))
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => testState.isNativePlatform,
+    getPlatform: () => testState.platform,
+  },
+  registerPlugin: () => testState.updater,
+}))
 
 afterEach(() => {
+  testState.isNativePlatform = false
+  testState.platform = 'web'
+  testState.updater.downloadAndInstall.mockReset()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -77,5 +98,34 @@ describe('androidUpdateService', () => {
     ))
 
     await expect(checkForAndroidUpdate()).rejects.toThrow('não corresponde à publicação oficial')
+  })
+
+  it('downloads a verified update through the Android installer bridge', async () => {
+    testState.isNativePlatform = true
+    testState.platform = 'android'
+    const update = {
+      versionCode: 1008,
+      versionName: 'CardDex 1.0.8',
+      downloadUrl: 'https://github.com/Fadoco/Pokedex_TCG/releases/download/carddex-build-1008/carddex.apk',
+    }
+
+    await downloadAndInstallAndroidUpdate(update)
+
+    expect(testState.updater.downloadAndInstall).toHaveBeenCalledWith({
+      url: update.downloadUrl,
+      versionCode: update.versionCode,
+    })
+  })
+
+  it('rejects an unverified download URL before calling the Android bridge', async () => {
+    testState.isNativePlatform = true
+    testState.platform = 'android'
+
+    await expect(downloadAndInstallAndroidUpdate({
+      versionCode: 1008,
+      versionName: 'CardDex 1.0.8',
+      downloadUrl: 'https://example.com/carddex.apk',
+    })).rejects.toThrow('não corresponde à publicação oficial')
+    expect(testState.updater.downloadAndInstall).not.toHaveBeenCalled()
   })
 })

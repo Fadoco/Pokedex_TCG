@@ -28,6 +28,16 @@ interface CollectionRevisionRecord {
 
 const revisionStoragePrefix = 'carddex:collection-sync-revision:v1:'
 
+export function cloudSyncErrorMessage(error: unknown, fallback = 'Falha ao sincronizar dados com a nuvem.') {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? error.code
+    : undefined
+  if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+    return 'Permissão negada pelo Firebase. As regras publicadas do Firestore precisam estar atualizadas para esta versão do CardDex.'
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -183,7 +193,7 @@ class CollectionSyncService {
   }
 
   private reportError(error: unknown) {
-    const message = error instanceof Error ? error.message : 'Falha ao sincronizar a coleção.'
+    const message = cloudSyncErrorMessage(error, 'Falha ao sincronizar a coleção.')
     this.statusCallback?.('error', message)
   }
 
