@@ -102,7 +102,7 @@ O projeto CardDex Firebase e o banco Firestore já foram criados; Authentication
 
 ### GitHub Pages
 
-- O workflow `.github/workflows/deploy-pages.yml` publica o site ao receber um push em `main` ou quando iniciado manualmente. Em **Settings → Pages**, selecione **GitHub Actions** como fonte de publicação.
+- O workflow `.github/workflows/deploy-pages.yml` publica o site ao receber um push em `main` ou quando iniciado manualmente e tenta habilitar o GitHub Pages com **GitHub Actions** como fonte de publicação. Confirme essa fonte em **Settings → Pages** se a configuração do repositório impedir o workflow de habilitá-la.
 - Configure as variáveis de Actions `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` e `VITE_FIREBASE_APP_ID` com a configuração pública do app Web Firebase. O workflow interrompe a publicação se alguma estiver ausente.
 - A build usa `/Pokedex_TCG/` como caminho-base e gera `404.html` para manter as rotas do React funcionando ao abrir links diretamente.
 - GitHub Pages não executa as Cloudflare Functions. Para essa hospedagem, o catálogo consulta a API pública do TCGdex diretamente; a hospedagem Cloudflare continua usando o proxy do mesmo domínio.
