@@ -8,6 +8,7 @@ import {
   IonContent,
   IonInput,
   IonHeader,
+  IonIcon,
   IonModal,
   IonPage,
   IonSelect,
@@ -17,6 +18,7 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/react'
+import { bookmark, bookmarkOutline, ellipsisHorizontal, heart, heartOutline } from 'ionicons/icons'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CatalogCard } from '../interfaces/card'
 import type { CardCondition } from '../interfaces/collection'
@@ -326,6 +328,9 @@ export function CardDetailPage() {
   const isFavorite = favoritesQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
   const isWishlisted = wishlistQuery.data?.some((item) => item.source === card?.source && item.language === card?.language && item.cardId === card?.id) ?? false
   const customImageUrl = imageQuery.data
+  const marketQuotes = card
+    ? extractMarketPrices(card).filter((price) => price.label === 'Mercado')
+    : []
   const openCollectionForm = () => {
     const existing = collectionQuery.data?.find((item) => item.key === collectionKey)
     setQuantity(String(existing?.quantity ?? 1))
@@ -400,76 +405,98 @@ export function CardDetailPage() {
                   event.currentTarget.value = ''
                 }}
               />
-              <IonButton
-                expand="block"
-                fill="outline"
-                disabled={imageMutation.isPending}
-                onClick={() => imageInput.current?.click()}
-              >
-                {imageMutation.isPending ? 'Salvando imagem...' : customImageUrl ? 'Trocar imagem local' : 'Adicionar imagem local'}
-              </IonButton>
-              {customImageUrl && (
-                <IonButton
-                  expand="block"
-                  fill="clear"
-                  color="medium"
-                  disabled={removeImageMutation.isPending}
-                  onClick={() => removeImageMutation.mutate()}
-                >
-                  Restaurar imagem da fonte
+              <div className="detail-actions">
+                <IonButton className="detail-collection-action" expand="block" onClick={openCollectionForm}>
+                  {isInCollection ? 'Editar na minha colecao' : 'Adicionar a minha colecao'}
                 </IonButton>
-              )}
-              {imageError && <p className="form-error">{imageError}</p>}
-              <IonButton
-                expand="block"
-                fill="outline"
-                disabled={favoriteMutation.isPending}
-                onClick={() => favoriteMutation.mutate()}
-              >
-                {isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
-              </IonButton>
-              {favoriteMutation.isError && <p className="form-error">{favoriteMutation.error.message}</p>}
-              <IonButton
-                expand="block"
-                fill="outline"
-                disabled={wishlistMutation.isPending}
-                onClick={() => wishlistMutation.mutate()}
-              >
-                {isWishlisted ? 'Remover da lista de desejos' : 'Adicionar à lista de desejos'}
-              </IonButton>
-              {wishlistMutation.isError && <p className="form-error">{wishlistMutation.error.message}</p>}
-              <IonButton expand="block" fill="outline" disabled={!shareService.canCreatePublicLink()} onClick={() => void shareCard()}>Compartilhar carta</IonButton>
-              {!shareService.canCreatePublicLink() && <p className="source-note">Publique o CardDex para gerar um link que seus amigos possam abrir.</p>}
-              {shareError && <p className="form-error">{shareError}</p>}
-              <IonButton expand="block" onClick={openCollectionForm}>
-                {isInCollection ? 'Editar na minha colecao' : 'Adicionar a minha colecao'}
-              </IonButton>
-              {isInCollection && (
-                <IonButton
-                  expand="block"
-                  fill="outline"
-                  color="danger"
-                  disabled={removeCollectionMutation.isPending}
-                  onClick={() => setRemoveCollectionOpen(true)}
-                >
-                  Remover da minha coleção
-                </IonButton>
-              )}
+                {addCollectionMutation.isError && (
+                  <p className="form-error" role="alert">{addCollectionMutation.error.message}</p>
+                )}
+                <div className="detail-quick-actions" role="group" aria-label="Salvar carta">
+                  <IonButton
+                    className="detail-toggle-action"
+                    size="small"
+                    fill={isFavorite ? 'solid' : 'outline'}
+                    disabled={favoriteMutation.isPending}
+                    aria-label={isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
+                    aria-pressed={isFavorite}
+                    onClick={() => favoriteMutation.mutate()}
+                  >
+                    <IonIcon slot="start" icon={isFavorite ? heart : heartOutline} aria-hidden="true" />
+                    {isFavorite ? 'Favorito' : 'Favoritar'}
+                  </IonButton>
+                  <IonButton
+                    className="detail-toggle-action"
+                    size="small"
+                    fill={isWishlisted ? 'solid' : 'outline'}
+                    disabled={wishlistMutation.isPending}
+                    aria-label={isWishlisted ? 'Remover da lista de desejos' : 'Adicionar à lista de desejos'}
+                    aria-pressed={isWishlisted}
+                    onClick={() => wishlistMutation.mutate()}
+                  >
+                    <IonIcon slot="start" icon={isWishlisted ? bookmark : bookmarkOutline} aria-hidden="true" />
+                    {isWishlisted ? 'Na lista' : 'Desejos'}
+                  </IonButton>
+                </div>
+                {favoriteMutation.isError && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
+                {wishlistMutation.isError && <p className="form-error" role="alert">{wishlistMutation.error.message}</p>}
+                <details className="detail-more-actions">
+                  <summary>
+                    <IonIcon icon={ellipsisHorizontal} aria-hidden="true" />
+                    Mais ações
+                  </summary>
+                  <div className="detail-secondary-actions">
+                    <IonButton
+                      expand="block"
+                      fill="outline"
+                      disabled={imageMutation.isPending}
+                      onClick={() => imageInput.current?.click()}
+                    >
+                      {imageMutation.isPending ? 'Salvando imagem...' : customImageUrl ? 'Trocar imagem local' : 'Adicionar imagem local'}
+                    </IonButton>
+                    {customImageUrl && (
+                      <IonButton
+                        expand="block"
+                        fill="clear"
+                        color="medium"
+                        disabled={removeImageMutation.isPending}
+                        onClick={() => removeImageMutation.mutate()}
+                      >
+                        Restaurar imagem da fonte
+                      </IonButton>
+                    )}
+                    {imageError && <p className="form-error" role="alert">{imageError}</p>}
+                    <IonButton expand="block" fill="outline" disabled={!shareService.canCreatePublicLink()} onClick={() => void shareCard()}>
+                      Compartilhar carta
+                    </IonButton>
+                    {!shareService.canCreatePublicLink() && <p className="source-note">Publique o CardDex para gerar um link que seus amigos possam abrir.</p>}
+                    {shareError && <p className="form-error" role="alert">{shareError}</p>}
+                    {isInCollection && (
+                      <IonButton
+                        expand="block"
+                        fill="outline"
+                        color="danger"
+                        disabled={removeCollectionMutation.isPending}
+                        onClick={() => setRemoveCollectionOpen(true)}
+                      >
+                        Remover da minha coleção
+                      </IonButton>
+                    )}
+                    <IonButton
+                      expand="block"
+                      fill="outline"
+                      disabled={compareMutation.isPending || isCompared}
+                      onClick={() => compareMutation.mutate()}
+                    >
+                      {isCompared ? 'Ja esta no comparador' : 'Adicionar ao comparador'}
+                    </IonButton>
+                    {isCompared && <IonButton expand="block" fill="clear" onClick={() => navigate('/compare')}>Abrir comparador</IonButton>}
+                    {compareMutation.isError && <p className="form-error" role="alert">{compareMutation.error.message}</p>}
+                  </div>
+                </details>
+              </div>
               {removeCollectionMutation.isError && (
                 <p className="form-error" role="alert">{removeCollectionMutation.error.message}</p>
-              )}
-              <IonButton
-                expand="block"
-                fill="outline"
-                disabled={compareMutation.isPending || isCompared}
-                onClick={() => compareMutation.mutate()}
-              >
-                {isCompared ? 'Ja esta no comparador' : 'Adicionar ao comparador'}
-              </IonButton>
-              {isCompared && <IonButton expand="block" fill="clear" onClick={() => navigate('/compare')}>Abrir comparador</IonButton>}
-              {compareMutation.isError && <p className="form-error">{compareMutation.error.message}</p>}
-              {addCollectionMutation.isError && (
-                <p className="form-error">{addCollectionMutation.error.message}</p>
               )}
             </section>
 
@@ -690,6 +717,24 @@ export function CardDetailPage() {
               <IonSelectOption value="USD">USD</IonSelectOption>
             </IonSelect>
           </div>
+          <section className="market-estimate-note" aria-label="Valor de mercado estimado">
+            <strong>Valor de mercado estimado</strong>
+            <p>A cotação é separada do valor pago e não altera o campo acima.</p>
+            {marketQuotes.length > 0 ? (
+              <div className="market-estimate-list">
+                {marketQuotes.map((quote, index) => (
+                  <div className="market-estimate-row" key={`${quote.source}-${index}`}>
+                    <span>{quote.source}</span>
+                    <strong>{formatMoney(quote.amount, quote.currency)}</strong>
+                    <small>Atualização da fonte: {formatDate(quote.updatedAt)}</small>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="source-note">A fonte não disponibilizou uma cotação de mercado para esta carta.</p>
+            )}
+            <p className="source-note">Os preços observados ficam no histórico local e alimentam a Visão Financeira; não são uma cotação garantida de venda.</p>
+          </section>
           <IonInput
             label="Local de armazenamento"
             value={storageLocation}
@@ -709,7 +754,7 @@ export function CardDetailPage() {
           >
             {addCollectionMutation.isPending ? 'Salvando...' : 'Salvar na colecao'}
           </IonButton>
-          {addCollectionMutation.isError && <p className="form-error">{addCollectionMutation.error.message}</p>}
+          {addCollectionMutation.isError && <p className="form-error" role="alert">{addCollectionMutation.error.message}</p>}
         </IonContent>
       </IonModal>
     </IonPage>

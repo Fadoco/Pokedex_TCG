@@ -69,4 +69,29 @@ describe('PortfolioFinanceService', () => {
     expect(result.quotes[0].profitEstimate).toBeUndefined()
     expect(result.quotes[0].profitPercent).toBeUndefined()
   })
+
+  it('keeps a market estimate when no purchase price was entered', async () => {
+    const itemWithoutPurchasePrice: UserCollectionItem = {
+      ...items[0],
+      purchasePrice: undefined,
+      purchaseCurrency: undefined,
+    }
+    const service = new PortfolioFinanceService({
+      async getForCard(card) {
+        return card.id === itemWithoutPurchasePrice.cardId ? history : []
+      },
+    })
+
+    const result = await service.summarize([itemWithoutPurchasePrice])
+    const marketQuote = result.quotes.find((quote) => quote.marketSource === 'TCGplayer')
+
+    expect(marketQuote).toMatchObject({
+      currency: 'USD',
+      estimatedValue: 14,
+      investedInCoveredItems: 0,
+      coveredInvestmentItems: 0,
+    })
+    expect(marketQuote?.profitEstimate).toBeUndefined()
+    expect(result.investedByCurrency).toEqual({})
+  })
 })

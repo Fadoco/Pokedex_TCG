@@ -475,6 +475,82 @@
   width: 100%;
 }
 
+.detail-actions {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-collection-action {
+  margin: 0;
+  font-weight: 700;
+}
+
+.detail-quick-actions {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-image-column .detail-quick-actions ion-button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.detail-more-actions {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.detail-more-actions > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.detail-more-actions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.detail-more-actions > summary:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: -2px;
+}
+
+.detail-more-actions[open] > summary {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme="light"] .detail-more-actions,
+:root[data-theme="light"] .market-estimate-note {
+  border-color: rgba(23, 25, 35, 0.08);
+  background: #f7f8fa;
+}
+
+:root[data-theme="light"] .detail-more-actions[open] > summary {
+  border-bottom-color: rgba(23, 25, 35, 0.08);
+}
+
+.detail-secondary-actions {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px 10px;
+}
+
+.detail-secondary-actions ion-button {
+  margin: 0;
+}
+
 .detail-image-button img,
 .detail-image-placeholder {
   display: block;
@@ -862,6 +938,43 @@
   grid-template-columns: minmax(0, 1fr) 100px;
   align-items: end;
   gap: 8px;
+}
+
+.market-estimate-note {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.market-estimate-note > p {
+  margin: 0;
+}
+
+.market-estimate-list {
+  display: grid;
+  gap: 8px;
+}
+
+.market-estimate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
+.market-estimate-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.market-estimate-row small {
+  grid-column: 1 / -1;
+  color: var(--carddex-muted);
 }
 
 .collection-stats {
