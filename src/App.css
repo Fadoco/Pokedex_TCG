@@ -2510,6 +2510,41 @@
   font-size: 0.6875rem;
 }
 
+.album-card-price,
+.album-card-market-estimate {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  border-top: 1px solid var(--carddex-border);
+  padding-top: 6px;
+}
+
+.album-card-price > span,
+.album-card-market-estimate > span {
+  color: var(--carddex-muted);
+  font-size: 0.625rem;
+}
+
+.album-card-price > strong,
+.album-card-market-estimate > strong {
+  color: var(--carddex-accent);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.album-card-market-estimate > small {
+  color: var(--carddex-muted);
+  font-size: 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+.album-card-market-estimate .form-error {
+  margin: 0;
+  font-size: 0.625rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .album-card-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2856,8 +2891,8 @@
 .profile-stats-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
-  margin: 14px 0;
+  gap: 10px;
+  margin: 18px 0 28px;
 }
 
 .profile-stats-strip article,
@@ -2874,9 +2909,16 @@
     var(--carddex-surface);
 }
 
+.profile-stats-strip article {
+  min-height: 92px;
+  align-content: center;
+  gap: 8px;
+  padding: 14px;
+}
+
 .profile-stats-strip strong {
   color: var(--ion-text-color);
-  font-size: clamp(1.25rem, 5vw, 1.75rem);
+  font-size: clamp(1.5rem, 6vw, 1.875rem);
   line-height: 1.1;
   overflow-wrap: anywhere;
 }
@@ -2888,6 +2930,165 @@
   font-size: 0.75rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.profile-collection-section,
+.profile-about-section {
+  margin: 26px 0;
+}
+
+.profile-collection-section .profile-section-heading {
+  align-items: end;
+  gap: 8px;
+}
+
+.profile-section-description {
+  margin: 4px 0 0;
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+}
+
+.profile-collection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 900px;
+}
+
+.profile-collection-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--carddex-border);
+  border-radius: 16px;
+  padding: 0;
+  color: inherit;
+  background: var(--carddex-surface);
+  text-align: left;
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.profile-collection-card:hover {
+  border-color: rgba(255, 70, 85, 0.5);
+  transform: translateY(-2px);
+}
+
+.profile-collection-art {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  background: var(--carddex-raised);
+}
+
+.profile-collection-art > img,
+.profile-collection-art > .card-artwork--illustrative {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.profile-collection-art > .profile-collection-placeholder {
+  width: 100%;
+  height: 100%;
+}
+
+.profile-collection-art > img,
+.profile-collection-art > .card-artwork--illustrative img {
+  object-fit: cover;
+}
+
+.profile-collection-art > .card-artwork--illustrative {
+  aspect-ratio: 5 / 7;
+}
+
+.profile-collection-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.profile-card-quantity {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 4px 7px;
+  color: #fff;
+  background: rgba(12, 14, 20, 0.82);
+  font-size: 0.6875rem;
+  font-weight: 750;
+  text-align: center;
+}
+
+.profile-collection-caption {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 10px;
+}
+
+.profile-collection-caption > strong {
+  font-size: 0.8125rem;
+}
+
+.profile-collection-caption > small,
+.profile-collection-caption > span {
+  color: var(--carddex-muted);
+  font-size: 0.6875rem;
+}
+
+.profile-collection-caption > strong,
+.profile-collection-caption > small,
+.profile-collection-caption > span {
+  overflow-wrap: anywhere;
+}
+
+.profile-empty-album {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 1px dashed var(--carddex-border);
+  border-radius: 18px;
+  padding: 16px;
+  background: var(--carddex-surface);
+}
+
+.profile-empty-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--carddex-accent);
+  background: var(--carddex-accent-soft);
+  font-size: 1.25rem;
+}
+
+.profile-empty-album > div {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.profile-empty-album h3 {
+  margin: 0 0 4px;
+  font-size: 0.9375rem;
+}
+
+.profile-empty-album p {
+  margin: 0;
+  color: var(--carddex-muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
 }
 
 .profile-details-grid {
@@ -2910,6 +3111,53 @@
 
 .profile-detail-bio {
   grid-column: 1 / -1;
+}
+
+.profile-favorite-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+
+.profile-favorite-card > span:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.profile-favorite-card > span:last-child strong,
+.profile-favorite-card > span:last-child small {
+  overflow-wrap: anywhere;
+}
+
+.profile-favorite-art,
+.profile-favorite-placeholder,
+.profile-favorite-card > .card-artwork--illustrative {
+  width: 48px;
+  height: 67px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  object-fit: cover;
+}
+
+.profile-favorite-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--carddex-muted);
+  background: var(--carddex-raised);
+  font-size: 0.625rem;
+  text-align: center;
+}
+
+.profile-favorite-card > .card-artwork--illustrative img {
+  height: 100%;
+  object-fit: cover;
 }
 
 .profile-media-note {
@@ -3189,6 +3437,10 @@
 
   .album-grid--album,
   .shared-card-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .profile-collection-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
@@ -3980,22 +4232,62 @@ ion-modal.android-update-modal::part(backdrop) {
     color: #111 !important;
   }
 
+  html,
+  body,
+  #root,
+  ion-app,
+  ion-router-outlet {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
   ion-tab-bar,
   ion-header,
   .print-album-screen-only {
     display: none !important;
   }
 
+  ion-router-outlet > .ion-page:not(.print-album-page) {
+    display: none !important;
+  }
+
   .print-album-page,
-  .print-album-page ion-content,
-  .print-album-page .ion-page {
+  .print-album-page.ion-page-hidden {
+    display: block !important;
     position: static !important;
     overflow: visible !important;
     height: auto !important;
+    min-height: 0 !important;
+    visibility: visible !important;
+    transform: none !important;
+  }
+
+  .print-album-page ion-content {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    contain: none !important;
+  }
+
+  .print-album-page ion-content::part(scroll) {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    contain: none !important;
+    transform: none !important;
   }
 
   .print-album-heading {
     margin-bottom: 8mm;
+  }
+
+  .print-album-heading h1 {
+    color: #111 !important;
   }
 
   .print-album-heading p,
@@ -4004,8 +4296,10 @@ ion-modal.android-update-modal::part(backdrop) {
   }
 
   .print-album-grid {
+    display: grid !important;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 5mm;
+    overflow: visible !important;
   }
 
   .print-album-card {
@@ -4017,7 +4311,20 @@ ion-modal.android-update-modal::part(backdrop) {
 
   .print-album-art,
   .print-album-art-placeholder {
+    width: 22mm !important;
+    height: auto !important;
+    max-height: 31mm;
+  }
+
+  .print-album-art-placeholder {
+    display: grid !important;
+    min-height: 31mm;
+  }
+
+  .print-album-card > .card-artwork--illustrative {
     width: 22mm;
+    height: 31mm;
+    aspect-ratio: 5 / 7;
   }
 }
 

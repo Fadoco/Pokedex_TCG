@@ -28,6 +28,8 @@ import { tradeListService } from '../services/tradeListService'
 import { accountService } from '../services/firebase/firebaseClient'
 import { cloudShareService } from '../services/firebase/cloudShareService'
 import { shareService } from '../services/shareService'
+import { priceHistoryService } from '../services/priceHistoryService'
+import { formatMoney } from '../services/api/prices'
 import type {
   CardCondition,
   CollectionHistoryEntry,
@@ -36,8 +38,12 @@ import type {
   UserCollectionItem,
 } from '../interfaces/collection'
 import { cardViewOptions, type CardViewMode } from '../interfaces/cardViewMode'
+import type { CardReference } from '../interfaces/card'
+import type { PriceHistoryEntry } from '../interfaces/price'
+import { isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
+import { latestMarketPrice } from '../utils/marketPrice'
 import {
   listCollectionFilterPresets,
   removeCollectionFilterPreset,
@@ -99,6 +105,34 @@ function CollectionCard({
   onHistory: (item: UserCollectionItem) => void
 }) {
   const navigate = useNavigate()
+  const marketHistoryQuery = useQuery({
+    queryKey: ['collection-market-estimate', item.source, item.language ?? 'en', item.cardId],
+    queryFn: async () => {
+      const language = item.language ?? 'en'
+      if (!isCatalogLanguage(language)) {
+        throw new Error(`O idioma "${language}" não é compatível com a consulta de preços.`)
+      }
+      const reference: CardReference = {
+        source: item.source,
+        id: item.cardId,
+        language,
+      }
+      let history: PriceHistoryEntry[] = await priceHistoryService.getForCard(reference)
+      if (!latestMarketPrice(history)) {
+        const card = await cardCatalogService.getCard(reference.source, reference.id, language)
+        if (card) {
+          await priceHistoryService.recordCard(card)
+          history = await priceHistoryService.getForCard(reference)
+        }
+      }
+      return history
+    },
+    enabled: item.purchasePrice === undefined,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: false,
+  })
+  const marketPrice = latestMarketPrice(marketHistoryQuery.data ?? [])
+
   return (
     <article className={`album-card album-card--${mode}`}>
       <button className="album-card-art" type="button" onClick={() => onEdit(item)} aria-label={`Editar ${item.name}`}>
@@ -130,6 +164,32 @@ function CollectionCard({
         </span>
         {mode !== 'compact' && mode !== 'album' && (
           <span>{item.condition} · {item.finish}</span>
+        )}
+        {item.purchasePrice !== undefined ? (
+          <div className="album-card-price">
+            <span>Valor pago</span>
+            <strong>
+              {item.purchaseCurrency
+                ? formatMoney(item.purchasePrice, item.purchaseCurrency)
+                : `${item.purchasePrice.toLocaleString('pt-BR')} (moeda não informada)`}
+            </strong>
+          </div>
+        ) : (
+          <div className="album-card-market-estimate" aria-live="polite">
+            {marketHistoryQuery.isLoading ? (
+              <span>Consultando valor de mercado...</span>
+            ) : marketHistoryQuery.isError ? (
+              <p className="form-error" role="alert">Não foi possível consultar o valor de mercado: {marketHistoryQuery.error.message}</p>
+            ) : marketPrice ? (
+              <>
+                <span>Valor de mercado estimado</span>
+                <strong>{formatMoney(marketPrice.amount, marketPrice.currency)}</strong>
+                <small>Fonte: {marketPrice.marketSource}</small>
+              </>
+            ) : (
+              <span>Sem cotação de mercado disponível</span>
+            )}
+          </div>
         )}
         <details className="album-card-actions-panel">
           <summary aria-label={`Ações para ${item.name}`}>Ações</summary>

@@ -18,8 +18,10 @@ import {
 } from '@ionic/react'
 import { createOutline, settingsOutline } from 'ionicons/icons'
 import { useNavigate } from 'react-router-dom'
+import { CardArtwork } from '../components/CardArtwork'
 import type { CollectorProfile } from '../interfaces/collector'
 import { defaultCollectorProfile } from '../interfaces/collector'
+import { summarizeProfileCollection } from '../utils/profileCollection'
 import { collectorProfileService } from '../services/collectorProfileService'
 import { profileMediaService } from '../services/profileMediaService'
 import { favoritesService } from '../services/favoritesService'
@@ -147,6 +149,10 @@ export function ProfilePage() {
   const startedDate = profile.startedAt
     ? new Date(`${profile.startedAt}T00:00:00`).toLocaleDateString('pt-BR')
     : null
+  const collectionSummary = useMemo(
+    () => summarizeProfileCollection(collectionQuery.data ?? []),
+    [collectionQuery.data],
+  )
 
   return (
     <IonPage>
@@ -172,7 +178,7 @@ export function ProfilePage() {
             <div>
               <span className="eyebrow">COLECIONADOR</span>
               <h1>{profile.name || 'Seu perfil CardDex'}</h1>
-              <p>{profile.nickname ? `@${profile.nickname.replace(/^@+/, '')}` : 'Personalize sua identidade de colecionador'}</p>
+              <p>{profile.nickname ? `@${profile.nickname.replace(/^@+/, '')}` : 'Seu espaço para organizar e mostrar sua coleção'}</p>
             </div>
           </div>
         </section>
@@ -181,38 +187,127 @@ export function ProfilePage() {
         {error && <p className="form-error" role="alert">{error}</p>}
         {message && <p className="success-note" role="status">{message}</p>}
         {mediaMutation.isError && <p className="form-error" role="alert">{mediaMutation.error.message}</p>}
-        <section className="profile-stats-strip">
-          <article><strong>{collectionQuery.data?.reduce((sum, item) => sum + item.quantity, 0).toLocaleString('pt-BR') ?? '0'}</strong><span>Cartas no álbum</span></article>
-          <article><strong>{favoritesQuery.data?.length.toLocaleString('pt-BR') ?? '0'}</strong><span>Favoritas</span></article>
-          <article><strong>{collectionQuery.data?.length.toLocaleString('pt-BR') ?? '0'}</strong><span>Impressões diferentes</span></article>
+        {favoritesQuery.isError && <p className="form-error" role="alert">{favoritesQuery.error.message}</p>}
+        <section className="profile-stats-strip" aria-label="Resumo da coleção">
+          <article>
+            <strong>{collectionQuery.isLoading || collectionQuery.isError ? '—' : collectionSummary.totalQuantity.toLocaleString('pt-BR')}</strong>
+            <span>Exemplares</span>
+          </article>
+          <article>
+            <strong>{collectionQuery.isLoading || collectionQuery.isError ? '—' : collectionSummary.uniqueCards.toLocaleString('pt-BR')}</strong>
+            <span>Cartas únicas</span>
+          </article>
+          <article>
+            <strong>{favoritesQuery.isLoading || favoritesQuery.isError ? '—' : (favoritesQuery.data?.length ?? 0).toLocaleString('pt-BR')}</strong>
+            <span>Favoritas</span>
+          </article>
         </section>
+
+        <section className="profile-collection-section" aria-labelledby="profile-collection-heading">
+          <div className="profile-section-heading">
+            <div>
+              <span className="eyebrow">DO SEU ÁLBUM</span>
+              <h2 id="profile-collection-heading">Minhas cartas</h2>
+              <p className="profile-section-description">Adicionadas mais recentemente</p>
+            </div>
+            <IonButton fill="clear" onClick={() => navigate('/collection')}>Ver coleção</IonButton>
+          </div>
+          {collectionQuery.isError ? (
+            <p className="form-error" role="alert">{collectionQuery.error.message}</p>
+          ) : collectionQuery.isLoading ? (
+            <p className="source-note" role="status">Carregando seu álbum...</p>
+          ) : collectionSummary.recentCards.length ? (
+            <div className="profile-collection-grid">
+              {collectionSummary.recentCards.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className="profile-collection-card"
+                  aria-label={`Abrir ${item.name}, ${item.quantity} ${item.quantity === 1 ? 'exemplar' : 'exemplares'}`}
+                  onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}
+                >
+                  <span className="profile-collection-art">
+                    <CardArtwork
+                      source={item.source}
+                      cardId={item.cardId}
+                      language={item.language}
+                      fallbackUrl={item.imageSmall}
+                      alt={item.name}
+                      imageClassName="profile-collection-image"
+                      placeholderClassName="profile-collection-placeholder"
+                    />
+                    <span className="profile-card-quantity" aria-hidden="true">×{item.quantity}</span>
+                  </span>
+                  <span className="profile-collection-caption">
+                    <strong>{item.name}</strong>
+                    <small>{item.setName ?? 'Coleção não informada'} · {item.cardNumber}</small>
+                    <span>{item.rarity ?? (item.language ?? 'en').toUpperCase()}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="profile-empty-album">
+              <span className="profile-empty-icon" aria-hidden="true">✦</span>
+              <div>
+                <h3>Seu álbum está começando</h3>
+                <p>As cartas que você adicionar à coleção aparecerão aqui.</p>
+              </div>
+              <IonButton onClick={() => navigate('/catalog')}>Explorar catálogo</IonButton>
+            </div>
+          )}
+        </section>
+
         {(profile.bio || profile.favoritePokemon || startedDate || profile.favoriteCard) && (
-          <section className="profile-details-grid" aria-label="Sobre o colecionador">
-            {profile.bio && (
-              <article className="profile-detail-card profile-detail-bio">
-                <span>Sobre mim</span>
-                <p>{profile.bio}</p>
-              </article>
-            )}
-            {profile.favoritePokemon && (
-              <article className="profile-detail-card">
-                <span>Pokémon favorito</span>
-                <strong>{profile.favoritePokemon}</strong>
-              </article>
-            )}
-            {startedDate && (
-              <article className="profile-detail-card">
-                <span>Colecionando desde</span>
-                <strong>{startedDate}</strong>
-              </article>
-            )}
-            {profile.favoriteCard && (
-              <article className="profile-detail-card">
-                <span>Carta favorita</span>
-                <strong>{profile.favoriteCard.name}</strong>
-                <small>{profile.favoriteCard.setName || profile.favoriteCard.localNumber}</small>
-              </article>
-            )}
+          <section className="profile-about-section" aria-labelledby="profile-about-heading">
+            <div className="profile-section-heading">
+              <div><span className="eyebrow">SOBRE VOCÊ</span><h2 id="profile-about-heading">O colecionador</h2></div>
+            </div>
+            <div className="profile-details-grid">
+              {profile.bio && (
+                <article className="profile-detail-card profile-detail-bio">
+                  <span>Sobre mim</span>
+                  <p>{profile.bio}</p>
+                </article>
+              )}
+              {profile.favoritePokemon && (
+                <article className="profile-detail-card">
+                  <span>Pokémon favorito</span>
+                  <strong>{profile.favoritePokemon}</strong>
+                </article>
+              )}
+              {startedDate && (
+                <article className="profile-detail-card">
+                  <span>Colecionando desde</span>
+                  <strong>{startedDate}</strong>
+                </article>
+              )}
+              {profile.favoriteCard && (
+                <article className="profile-detail-card profile-detail-favorite">
+                  <span>Carta favorita</span>
+                  <button
+                    type="button"
+                    className="profile-favorite-card"
+                    aria-label={`Abrir detalhes de ${profile.favoriteCard.name}`}
+                    onClick={() => navigate(`/catalog/${profile.favoriteCard?.source}/${encodeURIComponent(profile.favoriteCard?.cardId ?? '')}?lang=${profile.favoriteCard?.language}`)}
+                  >
+                    <CardArtwork
+                      source={profile.favoriteCard.source}
+                      cardId={profile.favoriteCard.cardId}
+                      language={profile.favoriteCard.language}
+                      fallbackUrl={profile.favoriteCard.imageSmall}
+                      alt={profile.favoriteCard.name}
+                      imageClassName="profile-favorite-art"
+                      placeholderClassName="profile-favorite-placeholder"
+                    />
+                    <span>
+                      <strong>{profile.favoriteCard.name}</strong>
+                      <small>{profile.favoriteCard.setName || profile.favoriteCard.localNumber}</small>
+                    </span>
+                  </button>
+                </article>
+              )}
+            </div>
           </section>
         )}
       </IonContent>
