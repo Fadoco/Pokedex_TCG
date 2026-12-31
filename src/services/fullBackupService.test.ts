@@ -127,6 +127,7 @@ describe('FullBackupService', () => {
       category: 'Trocas',
       finish: 'all',
       duplicatesOnly: true,
+      purchasePriceMissing: false,
       groupMode: 'category',
       sortMode: 'quantity',
     }

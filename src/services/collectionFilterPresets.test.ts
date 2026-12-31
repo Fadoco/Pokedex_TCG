@@ -29,6 +29,7 @@ const preset: CollectionFilterPreset = {
   category: 'Trocas',
   finish: 'all',
   duplicatesOnly: true,
+  purchasePriceMissing: false,
   groupMode: 'category',
   sortMode: 'quantity',
 }
@@ -66,5 +67,11 @@ describe('collectionFilterPresets', () => {
       { ...preset, id: 'preset-2', name: ' trocas ' },
     ], storage)).toThrow('repetidos')
     expect(listCollectionFilterPresets(storage)).toEqual([preset])
+  })
+
+  it('upgrades older saved presets without the purchase-price filter', () => {
+    const { purchasePriceMissing: _purchasePriceMissing, ...legacyPreset } = preset
+
+    expect(validateCollectionFilterPresets([legacyPreset])).toEqual([preset])
   })
 })

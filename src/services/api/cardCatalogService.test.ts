@@ -404,6 +404,38 @@ describe('CardCatalogService', () => {
     expect(adapter.getCard).toHaveBeenNthCalledWith(2, card.id, 'en')
   })
 
+  it('bypasses a fresh detail cache when a market quote refresh is requested', async () => {
+    const card = imageCard('en')
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn().mockResolvedValue(card),
+    }
+    const service = new CardCatalogService([adapter], createStorage())
+
+    await service.getCard('tcgdex', card.id)
+    await service.getCard('tcgdex', card.id, 'en', { forceRefresh: true })
+
+    expect(adapter.getCard).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not hide forced refresh failures behind stale cached details', async () => {
+    const card = imageCard('en')
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn()
+        .mockResolvedValueOnce(card)
+        .mockRejectedValueOnce(new Error('Falha de rede')),
+    }
+    const service = new CardCatalogService([adapter], createStorage())
+
+    await service.getCard('tcgdex', card.id)
+
+    await expect(service.getCard('tcgdex', card.id, 'en', { forceRefresh: true }))
+      .rejects.toThrow('Falha de rede')
+  })
+
   it('uses an available local printing as an illustrative image in another language', async () => {
     const storage = {
       ...createStorage(),
@@ -426,6 +458,38 @@ describe('CardCatalogService', () => {
     await expect(service.findIllustrativeImage('tcgdex', 'base1-1', 'en', 'large')).resolves.toEqual({
       imageUrl: 'https://cards.test/alakazam-pt-large.webp',
       language: 'pt',
+    })
+    expect(adapter.getCard).not.toHaveBeenCalled()
+  })
+
+  it('skips failed local image URLs and falls back to another printing', async () => {
+    const printings = [
+      {
+        ...imageCard('pt', 'https://cards.test/alakazam-pt-small.webp'),
+        imageLarge: 'https://cards.test/alakazam-pt-large.webp',
+      },
+      imageCard('fr', 'https://cards.test/alakazam-fr-small.webp'),
+    ]
+    const storage = {
+      ...createStorage(),
+      getPrintings: vi.fn().mockResolvedValue(printings),
+    }
+    const adapter: CardApiAdapter = {
+      source: 'tcgdex',
+      searchCards: vi.fn(),
+      getCard: vi.fn(),
+    }
+    const service = new CardCatalogService([adapter], storage)
+
+    await expect(service.findIllustrativeImage(
+      'tcgdex',
+      'base1-1',
+      'en',
+      'small',
+      ['https://cards.test/alakazam-pt-small.webp', 'https://cards.test/alakazam-pt-large.webp'],
+    )).resolves.toEqual({
+      imageUrl: 'https://cards.test/alakazam-fr-small.webp',
+      language: 'fr',
     })
     expect(adapter.getCard).not.toHaveBeenCalled()
   })

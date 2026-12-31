@@ -27,9 +27,10 @@ import { collectionPlanService } from '../services/collectionPlanService'
 import { tradeListService } from '../services/tradeListService'
 import { accountService } from '../services/firebase/firebaseClient'
 import { cloudShareService } from '../services/firebase/cloudShareService'
+import type { CloudSyncStatus } from '../services/firebase/collectionSyncService'
 import { shareService } from '../services/shareService'
 import { priceHistoryService } from '../services/priceHistoryService'
-import { formatMoney } from '../services/api/prices'
+import { extractMarketPrices, formatMoney } from '../services/api/prices'
 import type {
   CardCondition,
   CollectionHistoryEntry,
@@ -43,7 +44,11 @@ import type { PriceHistoryEntry } from '../interfaces/price'
 import { isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
-import { latestMarketPrice } from '../utils/marketPrice'
+import {
+  formatMarketPriceDate,
+  isMarketPriceStale,
+  latestMarketPrice,
+} from '../utils/marketPrice'
 import {
   listCollectionFilterPresets,
   removeCollectionFilterPreset,
@@ -81,6 +86,26 @@ function updateStoredChoice<T extends string>(
   }
 }
 
+function updateStoredBoolean(
+  key: string,
+  value: boolean,
+  update: (value: boolean) => void,
+  reportError: (message: string | null) => void,
+) {
+  update(value)
+  try {
+    localStorage.setItem(key, String(value))
+    reportError(null)
+  } catch (error) {
+    reportError(error instanceof Error ? error.message : 'Não foi possível guardar os filtros')
+  }
+}
+
+function formatCollectionSyncTime(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'Ainda não sincronizada' : date.toLocaleString('pt-BR')
+}
+
 function CollectionCard({
   item,
   mode,
@@ -105,21 +130,22 @@ function CollectionCard({
   onHistory: (item: UserCollectionItem) => void
 }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const reference: CardReference = {
+    source: item.source,
+    id: item.cardId,
+    language: item.language ?? 'en',
+  }
+  const marketQueryKey = ['collection-market-estimate', reference.source, reference.language, reference.id]
   const marketHistoryQuery = useQuery({
-    queryKey: ['collection-market-estimate', item.source, item.language ?? 'en', item.cardId],
+    queryKey: marketQueryKey,
     queryFn: async () => {
-      const language = item.language ?? 'en'
-      if (!isCatalogLanguage(language)) {
-        throw new Error(`O idioma "${language}" não é compatível com a consulta de preços.`)
-      }
-      const reference: CardReference = {
-        source: item.source,
-        id: item.cardId,
-        language,
+      if (!isCatalogLanguage(reference.language)) {
+        throw new Error(`O idioma "${reference.language}" não é compatível com a consulta de preços.`)
       }
       let history: PriceHistoryEntry[] = await priceHistoryService.getForCard(reference)
       if (!latestMarketPrice(history)) {
-        const card = await cardCatalogService.getCard(reference.source, reference.id, language)
+        const card = await cardCatalogService.getCard(reference.source, reference.id, reference.language)
         if (card) {
           await priceHistoryService.recordCard(card)
           history = await priceHistoryService.getForCard(reference)
@@ -131,7 +157,30 @@ function CollectionCard({
     staleTime: 24 * 60 * 60 * 1000,
     retry: false,
   })
+  const refreshMarketPriceMutation = useMutation({
+    mutationFn: async () => {
+      if (!isCatalogLanguage(reference.language)) {
+        throw new Error(`O idioma "${reference.language}" não é compatível com a consulta de preços.`)
+      }
+      const card = await cardCatalogService.getCard(
+        reference.source,
+        reference.id,
+        reference.language,
+        { forceRefresh: true },
+      )
+      if (!card) throw new Error('A fonte não encontrou dados atuais para esta carta.')
+      if (!extractMarketPrices(card).some((price) => price.label === 'Mercado')) {
+        throw new Error('A fonte não forneceu uma cotação de mercado atual para esta carta.')
+      }
+      await priceHistoryService.recordCard(card)
+      return priceHistoryService.getForCard(reference)
+    },
+    onSuccess: (history) => {
+      queryClient.setQueryData(marketQueryKey, history)
+    },
+  })
   const marketPrice = latestMarketPrice(marketHistoryQuery.data ?? [])
+  const marketPriceIsStale = marketPrice ? isMarketPriceStale(marketPrice) : false
 
   return (
     <article className={`album-card album-card--${mode}`}>
@@ -185,10 +234,35 @@ function CollectionCard({
                 <span>Valor de mercado estimado</span>
                 <strong>{formatMoney(marketPrice.amount, marketPrice.currency)}</strong>
                 <small>Fonte: {marketPrice.marketSource}</small>
+                <small>
+                  {marketPrice.observedAt
+                    ? `Atualizada na fonte em ${formatMarketPriceDate(marketPrice.observedAt) ?? 'data indisponível'}`
+                    : `Consultada no catálogo em ${formatMarketPriceDate(marketPrice.fetchedAt) ?? 'data indisponível'}`}
+                </small>
+                {marketPrice.observedAt && (
+                  <small>
+                    Consultada neste aparelho em {formatMarketPriceDate(marketPrice.fetchedAt) ?? 'data indisponível'}
+                  </small>
+                )}
+                {marketPriceIsStale && (
+                  <span className="market-price-stale" role="status">Cotação antiga (mais de 30 dias)</span>
+                )}
               </>
             ) : (
               <span>Sem cotação de mercado disponível</span>
             )}
+            {refreshMarketPriceMutation.isError && (
+              <p className="form-error" role="alert">{refreshMarketPriceMutation.error.message}</p>
+            )}
+            <button
+              type="button"
+              className="market-price-refresh-button"
+              aria-label={`Atualizar cotação de mercado de ${item.name}`}
+              disabled={refreshMarketPriceMutation.isPending}
+              onClick={() => refreshMarketPriceMutation.mutate()}
+            >
+              {refreshMarketPriceMutation.isPending ? 'Atualizando cotação…' : 'Atualizar cotação'}
+            </button>
           </div>
         )}
         <details className="album-card-actions-panel">
@@ -234,6 +308,12 @@ function CollectionCard({
 }
 
 export function CollectionPage() {
+  const historyUser = accountService.currentUser()
+  const historyUid = historyUser?.uid
+  const collectionSyncEnabled = Boolean(
+    historyUser?.emailVerified
+    && localStorage.getItem(`pokedex:cloud-sync:enabled:${historyUser.uid}`) === 'true',
+  )
   const [initialFilterPresets] = useState(() => {
     try {
       return { presets: listCollectionFilterPresets(), error: null as string | null }
@@ -261,6 +341,9 @@ export function CollectionPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>(() => localStorage.getItem('carddex:collection-category') ?? 'all')
   const [finishFilter, setFinishFilter] = useState<string>(() => localStorage.getItem('carddex:collection-finish') ?? 'all')
   const [duplicatesOnly, setDuplicatesOnly] = useState(() => localStorage.getItem('carddex:collection-duplicates') === 'true')
+  const [purchasePriceMissing, setPurchasePriceMissing] = useState(
+    () => localStorage.getItem('carddex:collection-purchase-price-missing') === 'true',
+  )
   const [groupMode, setGroupMode] = useState<GroupMode>(() => storedChoice(
     'carddex:collection-group',
     ['none', 'set', 'language', 'category'] as const,
@@ -295,6 +378,12 @@ export function CollectionPage() {
   const [presetError, setPresetError] = useState<string | null>(initialFilterPresets.error)
   const [historyItem, setHistoryItem] = useState<UserCollectionItem | null>(null)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
+  const [collectionSyncStatus, setCollectionSyncStatus] = useState<CloudSyncStatus>('idle')
+  const [collectionSyncMessage, setCollectionSyncMessage] = useState('')
+  const [lastCollectionSync, setLastCollectionSync] = useState(() => historyUid
+    ? localStorage.getItem(`carddex:cloud-sync:last-success:${historyUid}:collection`) ?? ''
+    : '')
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { contentRef, scrollElement, scrollError } = useIonContentScrollParent()
@@ -311,6 +400,7 @@ export function CollectionPage() {
       categoryFilter,
       finishFilter,
       duplicatesOnly,
+      purchasePriceMissing,
       sortMode,
     ],
     queryFn: ({ pageParam }) => collectionService.search({
@@ -323,6 +413,7 @@ export function CollectionPage() {
       category: categoryFilter,
       finish: finishFilter,
       duplicatesOnly,
+      purchasePriceMissing,
       sort: sortMode,
       cursor: pageParam ?? undefined,
       pageSize: collectionPageSize,
@@ -345,7 +436,24 @@ export function CollectionPage() {
   const syncQueueQuery = useQuery({
     queryKey: ['collection-sync-outbox'],
     queryFn: () => collectionService.listSyncChanges(),
-    enabled: historyItem !== null,
+    enabled: historyItem !== null || collectionSyncEnabled,
+  })
+  const syncCollectionMutation = useMutation({
+    mutationFn: async () => {
+      if (!collectionSyncEnabled) {
+        throw new Error('Ative a sincronização da coleção nas configurações antes de tentar novamente.')
+      }
+      const { collectionSyncService } = await import('../services/firebase/collectionSyncService')
+      await collectionSyncService.syncNow()
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['collection-sync-outbox'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+      ])
+    },
   })
   const duplicatesQuery = useQuery({
     queryKey: ['collection-potential-duplicates'],
@@ -353,18 +461,51 @@ export function CollectionPage() {
     enabled: duplicatesOpen,
   })
   useEffect(() => {
-    if (!historyItem) return
-    const refreshHistory = () => {
-      void queryClient.invalidateQueries({ queryKey: ['collection-history', historyItem.key] })
+    const historyItemKey = historyItem?.key
+    const refreshCollectionData = () => {
       void queryClient.invalidateQueries({ queryKey: ['collection-sync-outbox'] })
+      if (historyItemKey) {
+        void queryClient.invalidateQueries({ queryKey: ['collection-history', historyItemKey] })
+      }
     }
-    window.addEventListener('pokedex:collection-changed', refreshHistory)
-    window.addEventListener('pokedex:cloud-sync-status', refreshHistory)
+    const handleSyncStatus = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        scope?: string
+        status: CloudSyncStatus
+        message?: string
+        uid?: string
+      }>).detail
+      if (detail?.scope !== 'collection' || detail.uid !== historyUid) return
+      setCollectionSyncStatus(detail.status)
+      setCollectionSyncMessage(detail.message ?? '')
+      if (detail.status === 'synced' && historyUid) {
+        try {
+          setLastCollectionSync(
+            localStorage.getItem(`carddex:cloud-sync:last-success:${historyUid}:collection`) ?? '',
+          )
+        } catch (error) {
+          setCollectionSyncMessage(error instanceof Error ? error.message : 'Não foi possível consultar a última sincronização.')
+        }
+      }
+      refreshCollectionData()
+    }
+    window.addEventListener('pokedex:collection-changed', refreshCollectionData)
+    window.addEventListener('pokedex:cloud-sync-status', handleSyncStatus)
     return () => {
-      window.removeEventListener('pokedex:collection-changed', refreshHistory)
-      window.removeEventListener('pokedex:cloud-sync-status', refreshHistory)
+      window.removeEventListener('pokedex:collection-changed', refreshCollectionData)
+      window.removeEventListener('pokedex:cloud-sync-status', handleSyncStatus)
     }
-  }, [historyItem, queryClient])
+  }, [historyItem?.key, historyUid, queryClient])
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
   const tradeQuery = useQuery({
     queryKey: ['trade-quantities'],
     queryFn: () => tradeListService.list(),
@@ -509,10 +650,20 @@ export function CollectionPage() {
     progressLanguage === 'all' || entry.language === progressLanguage
   ))
   const expansionPlans = new Map((expansionPlansQuery.data ?? []).map((plan) => [plan.key, plan]))
-  const historyUser = accountService.currentUser()
-  const collectionSyncEnabled = Boolean(
-    historyUser && localStorage.getItem(`pokedex:cloud-sync:enabled:${historyUser.uid}`) === 'true',
-  )
+  const pendingCollectionChanges = syncQueueQuery.data?.length
+  const collectionSyncStatusMessage = !isOnline
+    ? 'Sem conexão; as alterações permanecem salvas neste aparelho.'
+    : collectionSyncStatus === 'error'
+      ? collectionSyncMessage || 'Falha ao sincronizar a coleção.'
+      : collectionSyncStatus === 'offline'
+        ? collectionSyncMessage || 'Aguardando conexão para sincronizar.'
+        : collectionSyncStatus === 'syncing'
+          ? collectionSyncMessage || 'Sincronizando a coleção...'
+          : collectionSyncStatus === 'synced'
+            ? collectionSyncMessage || 'Coleção sincronizada.'
+            : (pendingCollectionChanges ?? 0) > 0
+              ? `${pendingCollectionChanges} alteração(ões) aguardando sincronização.`
+              : 'Sincronização ativada para esta conta.'
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') return [['', filteredItems] as const]
@@ -566,6 +717,7 @@ export function CollectionPage() {
         category: categoryFilter,
         finish: finishFilter,
         duplicatesOnly,
+        purchasePriceMissing,
         groupMode,
         sortMode,
       }
@@ -592,6 +744,7 @@ export function CollectionPage() {
     setCategoryFilter(preset.category)
     setFinishFilter(preset.finish)
     setDuplicatesOnly(preset.duplicatesOnly)
+    setPurchasePriceMissing(preset.purchasePriceMissing)
     setGroupMode(preset.groupMode)
     setSortMode(preset.sortMode)
     try {
@@ -603,6 +756,7 @@ export function CollectionPage() {
       localStorage.setItem('carddex:collection-category', preset.category)
       localStorage.setItem('carddex:collection-finish', preset.finish)
       localStorage.setItem('carddex:collection-duplicates', String(preset.duplicatesOnly))
+      localStorage.setItem('carddex:collection-purchase-price-missing', String(preset.purchasePriceMissing))
       localStorage.setItem('carddex:collection-group', preset.groupMode)
       localStorage.setItem('carddex:collection-sort', preset.sortMode)
       setPresetError(null)
@@ -661,6 +815,44 @@ export function CollectionPage() {
               </button>
             </section>
 
+            {collectionSyncEnabled && (
+              <section className="collection-sync-banner" aria-label="Estado da sincronização da coleção">
+                <div>
+                  <strong>Sincronização da coleção</strong>
+                  <p
+                    className={collectionSyncStatus === 'error' ? 'form-error' : 'source-note'}
+                    role={collectionSyncStatus === 'error' ? 'alert' : 'status'}
+                    aria-live="polite"
+                  >
+                    {collectionSyncStatus === 'syncing' && <IonSpinner name="dots" />}
+                    {collectionSyncStatusMessage}
+                  </p>
+                  <div className="collection-sync-details">
+                    <span>
+                      Alterações aguardando: {syncQueueQuery.isLoading
+                        ? 'consultando…'
+                        : pendingCollectionChanges ?? 'indisponível'}
+                    </span>
+                    <span>Última sincronização: {formatCollectionSyncTime(lastCollectionSync)}</span>
+                  </div>
+                  {syncQueueQuery.isError && (
+                    <p className="form-error" role="alert">{syncQueueQuery.error.message}</p>
+                  )}
+                  {syncCollectionMutation.isError && (
+                    <p className="form-error" role="alert">{syncCollectionMutation.error.message}</p>
+                  )}
+                </div>
+                <IonButton
+                  size="small"
+                  fill="outline"
+                  disabled={!isOnline || collectionSyncStatus === 'syncing' || syncCollectionMutation.isPending}
+                  onClick={() => syncCollectionMutation.mutate()}
+                >
+                  {syncCollectionMutation.isPending ? 'Sincronizando…' : 'Tentar novamente'}
+                </IonButton>
+              </section>
+            )}
+
             <details className="collection-tools-panel">
               <summary>
                 <span>Ferramentas e resumo</span>
@@ -713,6 +905,65 @@ export function CollectionPage() {
                   setQuery(String(event.detail.value ?? ''))
                 }}
               />
+              <div className="collection-quick-actions">
+                <div className="collection-quick-filters" role="group" aria-label="Filtros rápidos da coleção">
+                  <button
+                    type="button"
+                    aria-pressed={duplicatesOnly}
+                    onClick={() => {
+                      scrollElement?.scrollTo({ top: 0 })
+                      updateStoredBoolean(
+                        'carddex:collection-duplicates',
+                        !duplicatesOnly,
+                        setDuplicatesOnly,
+                        setFilterStorageError,
+                      )
+                    }}
+                  >
+                    Duplicadas
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={purchasePriceMissing}
+                    onClick={() => {
+                      scrollElement?.scrollTo({ top: 0 })
+                      updateStoredBoolean(
+                        'carddex:collection-purchase-price-missing',
+                        !purchasePriceMissing,
+                        setPurchasePriceMissing,
+                        setFilterStorageError,
+                      )
+                    }}
+                  >
+                    Sem valor pago
+                  </button>
+                  {(duplicatesOnly || purchasePriceMissing) && (
+                    <button
+                      type="button"
+                      className="collection-quick-clear"
+                      onClick={() => {
+                        scrollElement?.scrollTo({ top: 0 })
+                        updateStoredBoolean('carddex:collection-duplicates', false, setDuplicatesOnly, setFilterStorageError)
+                        updateStoredBoolean(
+                          'carddex:collection-purchase-price-missing',
+                          false,
+                          setPurchasePriceMissing,
+                          setFilterStorageError,
+                        )
+                      }}
+                    >
+                      Limpar atalhos
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="collection-quick-progress"
+                  onClick={() => setProgressOpen(true)}
+                >
+                  Ver faltantes por expansão
+                </button>
+              </div>
               <div className="collection-controls-row">
                 <div className="collection-view-switcher" role="group" aria-label="Modo de visualização">
                   {cardViewOptions.map((option) => (
@@ -827,16 +1078,29 @@ export function CollectionPage() {
                   checked={duplicatesOnly}
                   onIonChange={(event) => {
                     scrollElement?.scrollTo({ top: 0 })
-                    setDuplicatesOnly(event.detail.checked)
-                    try {
-                      localStorage.setItem('carddex:collection-duplicates', String(event.detail.checked))
-                      setFilterStorageError(null)
-                    } catch (error) {
-                      setFilterStorageError(error instanceof Error ? error.message : 'Não foi possível guardar o filtro')
-                    }
+                    updateStoredBoolean(
+                      'carddex:collection-duplicates',
+                      event.detail.checked,
+                      setDuplicatesOnly,
+                      setFilterStorageError,
+                    )
                   }}
                 >
                   Somente duplicadas
+                </IonCheckbox>
+                <IonCheckbox
+                  checked={purchasePriceMissing}
+                  onIonChange={(event) => {
+                    scrollElement?.scrollTo({ top: 0 })
+                    updateStoredBoolean(
+                      'carddex:collection-purchase-price-missing',
+                      event.detail.checked,
+                      setPurchasePriceMissing,
+                      setFilterStorageError,
+                    )
+                  }}
+                >
+                  Sem valor pago registrado
                 </IonCheckbox>
                 <IonSelect label="Ordenar" value={sortMode} interface="popover" onIonChange={(event) => {
                   scrollElement?.scrollTo({ top: 0 })

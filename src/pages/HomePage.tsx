@@ -136,14 +136,44 @@ export function HomePage() {
         {profileQuery.isError && <p className="form-error" role="alert">{profileQuery.error.message}</p>}
 
         {!onboardingComplete && (
-          <section className="onboarding-card">
-            <button type="button" className="onboarding-dismiss" onClick={() => setOnboardingComplete(true)} aria-label="Fechar tutorial">×</button>
-            <span className="eyebrow">PRIMEIROS PASSOS</span>
-            <h2>Monte seu álbum do seu jeito</h2>
-            <p>Pesquise cartas, registre suas cópias e personalize seu perfil. Sua coleção fica no dispositivo e você pode exportar backups quando quiser.</p>
+          <section className="onboarding-card" aria-labelledby="onboarding-title">
+            <span className="eyebrow">GUIA RÁPIDO</span>
+            <h2 id="onboarding-title">Comece a organizar sua coleção</h2>
+            <p>Veja como aproveitar os principais recursos do CardDex:</p>
+            <ol className="onboarding-steps" aria-label="Primeiros passos no CardDex">
+              <li>
+                <span className="onboarding-step-number" aria-hidden="true">1</span>
+                <div>
+                  <strong>Encontre uma carta</strong>
+                  <p>Explore o catálogo e abra uma carta para consultar os detalhes da edição.</p>
+                </div>
+              </li>
+              <li>
+                <span className="onboarding-step-number" aria-hidden="true">2</span>
+                <div>
+                  <strong>Monte sua coleção</strong>
+                  <p>Registre quantidade, idioma, conservação e valor pago. Seus dados ficam neste dispositivo.</p>
+                </div>
+              </li>
+              <li>
+                <span className="onboarding-step-number" aria-hidden="true">3</span>
+                <div>
+                  <strong>Separe favoritas e desejos</strong>
+                  <p>Favoritas são cartas para acessar rapidamente; a lista de desejos reúne cartas que você quer, mas ainda não tem na coleção.</p>
+                </div>
+              </li>
+              <li>
+                <span className="onboarding-step-number" aria-hidden="true">4</span>
+                <div>
+                  <strong>Acompanhe seu álbum</strong>
+                  <p>Na coleção, confira o progresso e use ferramentas como duplicatas, decks, checklist e impressão.</p>
+                </div>
+              </li>
+            </ol>
             <div className="onboarding-actions">
-              <IonButton onClick={() => { setOnboardingComplete(true); navigate('/catalog') }}>Encontrar uma carta</IonButton>
+              <IonButton onClick={() => { setOnboardingComplete(true); navigate('/catalog') }}>Explorar catálogo</IonButton>
               <IonButton fill="clear" onClick={() => { setOnboardingComplete(true); navigate('/profile') }}>Criar meu perfil</IonButton>
+              <IonButton fill="clear" onClick={() => setOnboardingComplete(true)}>Não mostrar novamente</IonButton>
             </div>
           </section>
         )}

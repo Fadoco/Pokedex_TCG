@@ -472,6 +472,7 @@ class NativeSqliteAdapter implements DatabaseAdapter {
       values.push(options.finish)
     }
     if (options.duplicatesOnly) where.push('quantity > 1')
+    if (options.purchasePriceMissing) where.push('purchase_price IS NULL')
     const search = (options.query ?? '').trim()
     if (search) {
       const pattern = `%${search}%`
@@ -1117,10 +1118,11 @@ class WebStorageAdapter implements DatabaseAdapter {
         const matchesCategory = !options.category || options.category === 'all' || item.category === options.category
         const matchesFinish = !options.finish || options.finish === 'all' || item.finish === options.finish
         const matchesDuplicates = !options.duplicatesOnly || item.quantity > 1
+        const matchesPurchasePrice = !options.purchasePriceMissing || item.purchasePrice === undefined
         const matchesQuery = !normalizedQuery || [
           item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
         ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery))
-        if (matchesCondition && matchesLanguage && matchesRarity && matchesType && matchesSet && matchesCategory && matchesFinish && matchesDuplicates && matchesQuery) {
+        if (matchesCondition && matchesLanguage && matchesRarity && matchesType && matchesSet && matchesCategory && matchesFinish && matchesDuplicates && matchesPurchasePrice && matchesQuery) {
           items.push(item)
           if (items.length > pageSize) return
         }

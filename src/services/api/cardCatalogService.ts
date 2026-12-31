@@ -242,12 +242,18 @@ export class CardCatalogService {
     id: string,
     originalLanguage: CatalogLanguage,
     imageSize: 'small' | 'large' = 'small',
+    excludedImageUrls: readonly string[] = [],
   ): Promise<IllustrativeCardImage | null> {
     if (source !== 'tcgdex') return null
 
-    const imageUrlFor = (card: CatalogCard) => imageSize === 'large'
-      ? card.imageLarge ?? card.imageSmall
-      : card.imageSmall ?? card.imageLarge
+    const imageUrlFor = (card: CatalogCard) => {
+      const urls = imageSize === 'large'
+        ? [card.imageLarge, card.imageSmall]
+        : [card.imageSmall, card.imageLarge]
+      return urls.find((url): url is string => (
+        typeof url === 'string' && url.length > 0 && !excludedImageUrls.includes(url)
+      ))
+    }
     const printings = await this.getPrintings(source, id)
     const localPrinting = printings.find((printing) => (
       printing.language !== originalLanguage && Boolean(imageUrlFor(printing))
@@ -278,7 +284,13 @@ export class CardCatalogService {
     return null
   }
 
-  async getCard(source: CatalogCard['source'], id: string, language: CatalogLanguage = 'en'): Promise<CatalogCard | null> {
+  async getCard(
+    source: CatalogCard['source'],
+    id: string,
+    language: CatalogLanguage = 'en',
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<CatalogCard | null> {
+    const forceRefresh = options.forceRefresh === true
     const cacheKey = `pokedex:card-detail:${source}:${language}:${id}`
     const cached = localStorage.getItem(cacheKey)
     let staleCard: CatalogCard | null = null
@@ -288,7 +300,7 @@ export class CardCatalogService {
         const cachedCard = 'card' in parsed && parsed.card ? parsed.card : parsed as CatalogCard
         const cachedAt = 'card' in parsed ? Date.parse(parsed.cachedAt ?? '') : Number.NaN
         staleCard = cachedCard
-        if (Number.isFinite(cachedAt) && Date.now() - cachedAt < 7 * 24 * 60 * 60 * 1000) return cachedCard
+        if (!forceRefresh && Number.isFinite(cachedAt) && Date.now() - cachedAt < 7 * 24 * 60 * 60 * 1000) return cachedCard
       } catch {
         localStorage.removeItem(cacheKey)
       }
@@ -296,7 +308,7 @@ export class CardCatalogService {
 
     const adapter = this.adapters.find((entry) => entry.source === source)
     if (!adapter) {
-      if (staleCard) return staleCard
+      if (staleCard && !forceRefresh) return staleCard
       throw new Error(`Nenhuma fonte configurada para ${source}`)
     }
 
@@ -307,10 +319,10 @@ export class CardCatalogService {
         return card
       }
     } catch (error) {
-      if (staleCard) return staleCard
+      if (staleCard && !forceRefresh) return staleCard
       throw error
     }
-    return staleCard
+    return forceRefresh ? null : staleCard
   }
 }
 

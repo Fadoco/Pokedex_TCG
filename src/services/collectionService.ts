@@ -293,6 +293,7 @@ export class CollectionService {
       .filter((item) => options.category === undefined || options.category === 'all' || item.category === options.category)
       .filter((item) => options.finish === undefined || options.finish === 'all' || item.finish === options.finish)
       .filter((item) => !options.duplicatesOnly || item.quantity > 1)
+      .filter((item) => !options.purchasePriceMissing || item.purchasePrice === undefined)
       .filter((item) => !normalizedQuery || [
         item.name, item.setName, item.cardNumber, item.rarity, item.category, item.notes,
       ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery)))

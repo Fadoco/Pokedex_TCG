@@ -61,6 +61,7 @@ export interface CollectionSearchOptions {
   category?: string
   finish?: string
   duplicatesOnly?: boolean
+  purchasePriceMissing?: boolean
   sort?: CollectionSortMode
   cursor?: CollectionSearchCursor
   pageSize: number

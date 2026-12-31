@@ -84,7 +84,11 @@ vi.mock('../collectionService', () => ({
   },
 }))
 
-import { cloudSyncErrorMessage, collectionSyncService } from './collectionSyncService'
+import {
+  cloudSyncErrorMessage,
+  collectionSyncService,
+  hasConflictingCollectionChanges,
+} from './collectionSyncService'
 
 function card(key: string, updatedAt: string): UserCollectionItem {
   const [, language, cardId] = key.split(':')
@@ -114,9 +118,9 @@ function cloudEntry(uid: string, item: UserCollectionItem, revision?: number) {
 }
 
 function startAndWait(uid: string) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     collectionSyncService.start(uid, (status, message) => {
-      if (status === 'synced') resolve()
+      if (status === 'synced') resolve(message ?? '')
       if (status === 'error') reject(new Error(message))
     }, () => undefined)
   })
@@ -153,6 +157,27 @@ describe('cloudSyncErrorMessage', () => {
 
   it('points configuration failures to published rules and indexes', () => {
     expect(cloudSyncErrorMessage({ code: 'failed-precondition' })).toContain('regras e os índices')
+  })
+})
+
+describe('hasConflictingCollectionChanges', () => {
+  it('detects divergent local and cloud versions but ignores identical changes', () => {
+    const localItem = card('tcgdex:en:shared', '2026-01-02T00:00:00.000Z')
+    const remoteItem = card('tcgdex:en:shared', '2026-01-01T00:00:00.000Z')
+    const local = {
+      key: localItem.key,
+      updatedAt: localItem.updatedAt,
+      deleted: false,
+      item: localItem,
+    }
+
+    expect(hasConflictingCollectionChanges(local, {
+      key: remoteItem.key,
+      updatedAt: remoteItem.updatedAt,
+      deleted: false,
+      item: remoteItem,
+    })).toBe(true)
+    expect(hasConflictingCollectionChanges(local, { ...local })).toBe(false)
   })
 })
 
@@ -244,5 +269,24 @@ describe('CollectionSyncService revision migration', () => {
       revision: 2,
     })
     expect(collectionState.changes.has(localItem.key)).toBe(false)
+  })
+
+  it('reports a resolved local/cloud divergence and keeps the newer version', async () => {
+    const uid = 'collector-4'
+    const localItem = card('tcgdex:en:shared', '2026-01-02T00:00:00.000Z')
+    const remoteItem = card('tcgdex:en:shared', '2026-01-01T00:00:00.000Z')
+    const remotePath = `users/${uid}/collection/${encodeURIComponent(remoteItem.key)}`
+    collectionState.items.set(localItem.key, localItem)
+    firestoreState.documents.set(remotePath, cloudEntry(uid, remoteItem, 1))
+    firestoreState.documents.set(`users/${uid}/collectionMeta/sync`, { ownerId: uid, revision: 1 })
+
+    const message = await startAndWait(uid)
+
+    expect(message).toContain('divergência')
+    expect(collectionState.items.get(localItem.key)).toEqual(localItem)
+    expect(firestoreState.documents.get(remotePath)).toMatchObject({
+      item: localItem,
+      revision: 2,
+    })
   })
 })

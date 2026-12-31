@@ -96,6 +96,29 @@ function entryForItem(item: UserCollectionItem): CollectionSyncChange {
   return { key: item.key, updatedAt: item.updatedAt, deleted: false, item }
 }
 
+export function hasConflictingCollectionChanges(
+  local: CollectionSyncChange,
+  remote: CollectionSyncChange,
+) {
+  if (local.key !== remote.key) return false
+  if (local.updatedAt !== remote.updatedAt || local.deleted !== remote.deleted) return true
+  if (local.deleted) return false
+  if (!local.item || !remote.item) return local.item !== remote.item
+  const keys = [...new Set([
+    ...Object.keys(local.item),
+    ...Object.keys(remote.item),
+  ])] as Array<keyof UserCollectionItem>
+  return keys.some((key) => JSON.stringify(local.item?.[key]) !== JSON.stringify(remote.item?.[key]))
+}
+
+function includeConflictCount(message: string, count: number) {
+  if (count === 0) return message
+  const details = count === 1
+    ? 'Uma divergência entre o aparelho e a nuvem foi resolvida'
+    : `${count} divergências entre o aparelho e a nuvem foram resolvidas`
+  return `${message} ${details}; a versão mais recente foi preservada.`
+}
+
 function cloudDocument(uid: string, change: CollectionSyncChange) {
   if (!change.deleted && (!change.item || change.item.key !== change.key)) {
     throw new Error('Uma alteração local não contém os dados esperados para sincronização.')
@@ -267,6 +290,7 @@ class CollectionSyncService {
       const change = parseCloudChange(uid, entry.data())
       remoteEntries.set(change.key, change)
     })
+    const resolvedConflictKeys = new Set<string>()
 
     this.localEntries = new Map(localEntries)
     if (cursor === null) {
@@ -282,8 +306,12 @@ class CollectionSyncService {
           await this.applyRemote(complete)
           continue
         }
+        if (local && remote && hasConflictingCollectionChanges(local, remote)) {
+          resolvedConflictKeys.add(key)
+        }
         if (local && (!remote || preferLocalChange(local, remote))) {
-          await this.writeLocalChange(uid, local)
+          const result = await this.writeLocalChange(uid, local)
+          if (result.conflictResolved) resolvedConflictKeys.add(key)
           continue
         }
         if (remote) {
@@ -298,6 +326,9 @@ class CollectionSyncService {
       for (const [key, remote] of remoteEntries) {
         if (this.uid !== uid) return
         const local = localEntries.get(key)
+        if (local && hasConflictingCollectionChanges(local, remote)) {
+          resolvedConflictKeys.add(key)
+        }
         if (local && preferLocalChange(local, remote)) continue
         await this.applyRemote(remote)
         if (local) await collectionService.clearSyncChange(key, local.updatedAt)
@@ -318,6 +349,9 @@ class CollectionSyncService {
         if (this.uid !== uid) return
         const remote = parseCloudChange(uid, entry.data())
         const local = pendingChanges.get(remote.key)
+        if (local && hasConflictingCollectionChanges(local, remote)) {
+          resolvedConflictKeys.add(remote.key)
+        }
         if (local && preferLocalChange(local, remote)) continue
         await this.applyRemote(remote)
         if (local) await collectionService.clearSyncChange(local.key, local.updatedAt)
@@ -339,12 +373,16 @@ class CollectionSyncService {
       void this.enqueueRemoteChanges(uid, snapshot.docChanges().map((change) => change.doc.data()))
         .catch((error: unknown) => this.reportError(error))
     }, (error) => this.reportError(error))
-    await this.flushChanges(uid)
+    const flushedConflictKeys = await this.flushChanges(uid)
+    flushedConflictKeys.forEach((key) => resolvedConflictKeys.add(key))
     this.statusCallback?.(
       'synced',
-      cursor === null
-        ? 'Coleção reconciliada. Alterações novas serão sincronizadas incrementalmente.'
-        : 'Alterações novas da coleção sincronizadas.',
+      includeConflictCount(
+        cursor === null
+          ? 'Coleção reconciliada. Alterações novas serão sincronizadas incrementalmente.'
+          : 'Alterações novas da coleção sincronizadas.',
+        resolvedConflictKeys.size,
+      ),
     )
     this.collectionChanged?.()
   }
@@ -414,8 +452,9 @@ class CollectionSyncService {
       }
       const currentRevision = parseRevisionRecord(uid, metaSnapshot.data()).revision
       const remote = itemSnapshot.exists() ? parseCloudChange(uid, itemSnapshot.data()) : null
+      const conflictResolved = remote !== null && hasConflictingCollectionChanges(change, remote)
       if (remote && !preferLocalChange(change, remote)) {
-        return { winner: remote, localWon: false }
+        return { winner: remote, localWon: false, conflictResolved }
       }
       const nextRevision = currentRevision + 1
       transaction.set(document, { ...cloudDocument(uid, change), revision: nextRevision })
@@ -423,6 +462,7 @@ class CollectionSyncService {
       return {
         winner: { ...change, revision: nextRevision },
         localWon: true,
+        conflictResolved,
       }
     })
 
@@ -438,7 +478,7 @@ class CollectionSyncService {
     }
     await collectionService.clearSyncChange(change.key, change.updatedAt)
     if (result.localWon) await collectionService.markHistorySynced(change.key)
-    return winnerRevision
+    return { revision: winnerRevision, conflictResolved: result.conflictResolved }
   }
 
   private enqueueRemoteChanges(uid: string, documents: DocumentData[]) {
@@ -451,6 +491,7 @@ class CollectionSyncService {
     if (this.uid !== uid) return
     const pending = await collectionService.listSyncChanges()
     pending.forEach((change) => this.localEntries.set(change.key, change))
+    const resolvedConflictKeys = new Set<string>()
     let highestRevision = readRevisionCursor(uid) ?? 0
     for (const data of documents) {
       const remote = parseCloudChange(uid, data)
@@ -458,8 +499,12 @@ class CollectionSyncService {
         throw new Error('Uma atualização incremental chegou sem número de revisão.')
       }
       const local = this.localEntries.get(remote.key)
+      if (local && hasConflictingCollectionChanges(local, remote)) {
+        resolvedConflictKeys.add(remote.key)
+      }
       if (local && preferLocalChange(local, remote)) {
-        await this.writeLocalChange(uid, local)
+        const result = await this.writeLocalChange(uid, local)
+        if (result.conflictResolved) resolvedConflictKeys.add(remote.key)
       } else {
         await this.applyRemote(remote)
         if (local) await collectionService.clearSyncChange(local.key, local.updatedAt)
@@ -468,7 +513,7 @@ class CollectionSyncService {
     }
     if (this.uid !== uid) return
     saveRevisionCursor(uid, highestRevision)
-    this.statusCallback?.('synced', 'Coleção sincronizada.')
+    this.statusCallback?.('synced', includeConflictCount('Coleção sincronizada.', resolvedConflictKeys.size))
     this.collectionChanged?.()
   }
 
@@ -482,17 +527,23 @@ class CollectionSyncService {
     if (this.initialization) await this.initialization
     if (this.uid !== uid) return
     this.statusCallback?.('syncing', 'Enviando alterações da coleção...')
-    await this.flushChanges(uid)
-    this.statusCallback?.('synced', 'Coleção sincronizada.')
+    const resolvedConflictKeys = await this.flushChanges(uid)
+    this.statusCallback?.(
+      'synced',
+      includeConflictCount('Coleção sincronizada.', new Set(resolvedConflictKeys).size),
+    )
   }
 
   private async flushChanges(uid: string) {
     const changes = await collectionService.listSyncChanges()
+    const resolvedConflictKeys = new Set<string>()
     for (const change of changes) {
-      if (this.uid !== uid) return
+      if (this.uid !== uid) return [...resolvedConflictKeys]
       this.localEntries.set(change.key, change)
-      await this.writeLocalChange(uid, change)
+      const result = await this.writeLocalChange(uid, change)
+      if (result.conflictResolved) resolvedConflictKeys.add(change.key)
     }
+    return [...resolvedConflictKeys]
   }
 }
 

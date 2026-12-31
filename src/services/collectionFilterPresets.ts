@@ -16,6 +16,7 @@ export interface CollectionFilterPreset {
   category: string
   finish: string
   duplicatesOnly: boolean
+  purchasePriceMissing: boolean
   groupMode: 'none' | 'set' | 'language' | 'category'
   sortMode: CollectionSortMode
 }
@@ -35,6 +36,7 @@ function isPreset(value: unknown): value is CollectionFilterPreset {
     && typeof preset.category === 'string'
     && typeof preset.finish === 'string'
     && typeof preset.duplicatesOnly === 'boolean'
+    && (preset.purchasePriceMissing === undefined || typeof preset.purchasePriceMissing === 'boolean')
     && ['none', 'set', 'language', 'category'].includes(String(preset.groupMode))
     && ['recent', 'name', 'rarity', 'quantity'].includes(String(preset.sortMode))
 }
@@ -47,7 +49,10 @@ export function validateCollectionFilterPresets(value: unknown): CollectionFilte
   if (names.some((name) => !name) || new Set(names).size !== names.length) {
     throw new Error('Os filtros salvos contêm nomes vazios ou repetidos.')
   }
-  return value
+  return value.map((preset) => ({
+    ...preset,
+    purchasePriceMissing: preset.purchasePriceMissing ?? false,
+  }))
 }
 
 export function listCollectionFilterPresets(storage: Storage = localStorage): CollectionFilterPreset[] {

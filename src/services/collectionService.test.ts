@@ -214,6 +214,16 @@ describe('CollectionService', () => {
     expect(syncChanges.get(owned.key)?.item).toEqual(updated[0])
   })
 
+  it('filters cards without a recorded purchase price', async () => {
+    const priced = await service.upsert({ ...item, cardId: 'priced', purchasePrice: 10 })
+    await service.upsert({ ...item, cardId: 'unpriced', purchasePrice: undefined })
+
+    const results = await service.search({ purchasePriceMissing: true, pageSize: 10 })
+
+    expect(results.items.map((entry) => entry.key)).toEqual(['tcgdex:en:unpriced'])
+    expect(results.items).not.toContainEqual(expect.objectContaining({ key: priced.key }))
+  })
+
   it('filters and summarizes collection folders without changing card records', async () => {
     const tradeCard = await service.upsert({ ...item, cardId: 'trade-card', category: 'Trocas' })
     await service.upsert({ ...item, cardId: 'binder-card', category: 'Álbum principal' })
