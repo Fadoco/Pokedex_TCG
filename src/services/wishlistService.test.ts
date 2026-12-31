@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogCard } from '../interfaces/card'
-import { WishlistService } from './wishlistService'
+import { filterWishlistNotInCollection, WishlistService } from './wishlistService'
 
 const records = new Map<string, string>()
 vi.stubGlobal('localStorage', {
@@ -51,5 +51,13 @@ describe('WishlistService', () => {
 
     expect(service.addMany([card, card])).toHaveLength(1)
     expect(service.addMany([card, { ...card, id: 'base1-2' }])).toHaveLength(2)
+  })
+
+  it('only exposes desired cards that are not already in the collection', () => {
+    const service = new WishlistService()
+    const entry = service.add(card)[0]
+
+    expect(filterWishlistNotInCollection(service.list(), new Set([entry.key]))).toEqual([])
+    expect(filterWishlistNotInCollection(service.list(), new Set())).toEqual([entry])
   })
 })

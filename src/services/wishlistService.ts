@@ -7,6 +7,13 @@ function wishlistKey(card: Pick<CatalogCard, 'source' | 'language' | 'id'>) {
   return `${card.source}:${card.language}:${card.id}`
 }
 
+export function filterWishlistNotInCollection(
+  items: readonly FavoriteCard[],
+  collectionKeys: ReadonlySet<string>,
+): FavoriteCard[] {
+  return items.filter((item) => !collectionKeys.has(item.key))
+}
+
 function notifyWishlistChanged() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('pokedex:wishlist-changed'))
 }

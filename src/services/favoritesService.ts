@@ -49,6 +49,11 @@ export class FavoritesService {
     return updated
   }
 
+  toggle(card: CatalogCard): FavoriteCard[] {
+    const key = favoriteKey(card)
+    return this.isFavorite(card) ? this.remove(key) : this.add(card)
+  }
+
   remove(key: string): FavoriteCard[] {
     const updated = this.list().filter((item) => item.key !== key)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))

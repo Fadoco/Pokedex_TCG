@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  IonAlert,
   IonBackButton,
   IonButton,
   IonButtons,
@@ -28,6 +29,7 @@ import { cardImageService } from '../services/cardImageService'
 import { priceHistoryService } from '../services/priceHistoryService'
 import { favoritesService } from '../services/favoritesService'
 import { wishlistService } from '../services/wishlistService'
+import { tradeListService } from '../services/tradeListService'
 import { CardArtwork } from '../components/CardArtwork'
 import { catalogLanguages, isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { shareService } from '../services/shareService'
@@ -170,6 +172,7 @@ export function CardDetailPage() {
   const [comparisonLanguage, setComparisonLanguage] = useState('')
   const imageInput = useRef<HTMLInputElement>(null)
   const [collectionOpen, setCollectionOpen] = useState(false)
+  const [removeCollectionOpen, setRemoveCollectionOpen] = useState(false)
   const [quantity, setQuantity] = useState('1')
   const [condition, setCondition] = useState<CardCondition>('Near Mint')
   const [finish, setFinish] = useState('Normal')
@@ -248,6 +251,22 @@ export function CardDetailPage() {
       setCollectionOpen(false)
     },
   })
+  const removeCollectionMutation = useMutation({
+    mutationFn: async () => {
+      await collectionService.remove(collectionKey)
+      tradeListService.remove(collectionKey)
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-collection'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-page'] }),
+        queryClient.invalidateQueries({ queryKey: ['user-collection-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['collection-set-progress'] }),
+        queryClient.invalidateQueries({ queryKey: ['trade-quantities'] }),
+      ])
+      setRemoveCollectionOpen(false)
+    },
+  })
   const imageMutation = useMutation({
     mutationFn: async (file: File) => cardImageService.save(source, id, file, language),
     onSuccess: async () => {
@@ -288,8 +307,7 @@ export function CardDetailPage() {
   const favoriteMutation = useMutation({
     mutationFn: async () => {
       if (!card) throw new Error('Os dados da carta ainda nao estao disponiveis')
-      const current = favoritesQuery.data?.find((item) => item.source === card.source && item.language === card.language && item.cardId === card.id)
-      return current ? favoritesService.remove(current.key) : favoritesService.add(card)
+      return favoritesService.toggle(card)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
   })
@@ -426,6 +444,20 @@ export function CardDetailPage() {
               <IonButton expand="block" onClick={openCollectionForm}>
                 {isInCollection ? 'Editar na minha colecao' : 'Adicionar a minha colecao'}
               </IonButton>
+              {isInCollection && (
+                <IonButton
+                  expand="block"
+                  fill="outline"
+                  color="danger"
+                  disabled={removeCollectionMutation.isPending}
+                  onClick={() => setRemoveCollectionOpen(true)}
+                >
+                  Remover da minha coleção
+                </IonButton>
+              )}
+              {removeCollectionMutation.isError && (
+                <p className="form-error" role="alert">{removeCollectionMutation.error.message}</p>
+              )}
               <IonButton
                 expand="block"
                 fill="outline"
@@ -576,6 +608,21 @@ export function CardDetailPage() {
           </div>
         )}
       </IonContent>
+
+      <IonAlert
+        isOpen={removeCollectionOpen}
+        header="Remover carta da coleção?"
+        message={card ? `Remover ${card.name} da sua coleção? O histórico da alteração será preservado.` : ''}
+        buttons={[
+          { text: 'Cancelar', role: 'cancel', handler: () => setRemoveCollectionOpen(false) },
+          {
+            text: 'Remover',
+            role: 'destructive',
+            handler: () => removeCollectionMutation.mutate(),
+          },
+        ]}
+        onDidDismiss={() => setRemoveCollectionOpen(false)}
+      />
 
       <IonModal isOpen={imageOpen} onDidDismiss={() => setImageOpen(false)}>
         <IonHeader>

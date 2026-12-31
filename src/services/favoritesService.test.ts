@@ -45,4 +45,13 @@ describe('FavoritesService', () => {
 
     expect(service.list()).toHaveLength(2)
   })
+
+  it('toggles a favorite while retaining its stable card key', () => {
+    const service = new FavoritesService()
+
+    expect(service.toggle(card)).toHaveLength(1)
+    expect(service.isFavorite(card)).toBe(true)
+    expect(service.toggle(card)).toEqual([])
+    expect(service.isFavorite(card)).toBe(false)
+  })
 })

@@ -4,6 +4,7 @@ import {
   IonButton,
   IonContent,
   IonHeader,
+  IonIcon,
   IonPage,
   IonProgressBar,
   IonSearchbar,
@@ -16,10 +17,12 @@ import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
 import type { CatalogCard } from '../interfaces/card'
 import { cardCatalogService } from '../services/api/cardCatalogService'
+import { favoritesService } from '../services/favoritesService'
 import { catalogLanguages, catalogLanguagesInPreferenceOrder, type CatalogLanguage } from '../interfaces/catalogLanguage'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
 import { useAppStore } from '../store/appStore'
+import { heart, heartOutline } from 'ionicons/icons'
 
 const pageSize = 24
 
@@ -29,6 +32,9 @@ interface CatalogLanguageSectionProps {
   columns: number
   expanded: boolean
   scrollElement: HTMLElement
+  favoriteKeys: ReadonlySet<string>
+  favoritePending: boolean
+  onToggleFavorite: (card: CatalogCard) => void
   onToggle: () => void
 }
 
@@ -38,6 +44,9 @@ function CatalogLanguageSection({
   columns,
   expanded,
   scrollElement,
+  favoriteKeys,
+  favoritePending,
+  onToggleFavorite,
   onToggle,
 }: CatalogLanguageSectionProps) {
   const navigate = useNavigate()
@@ -122,36 +131,46 @@ function CatalogLanguageSection({
                 itemContent={(_, row) => (
                   <div className="card-grid catalog-virtual-row">
                     {row.cards.map((card) => (
-                      <article
-                        className="catalog-card"
-                        key={`${card.source}:${card.language}:${card.id}`}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)
-                          }
-                        }}
-                      >
-                        <CardArtwork
-                          source={card.source}
-                          cardId={card.id}
-                          language={card.language}
-                          fallbackUrl={card.imageSmall}
-                          alt={card.name}
-                          placeholderClassName="card-image-placeholder"
-                        />
-                        <div className="catalog-card-copy">
-                          <strong>{card.name}</strong>
-                          <span>{card.localNumber}{card.rarity ? ` · ${card.rarity}` : ''}</span>
-                          {card.types.length > 0 && (
-                            <div className="type-row">
-                              {card.types.map((type) => <span className="type-chip" key={type}>{type}</span>)}
-                            </div>
-                          )}
-                        </div>
+                      <article className="catalog-card" key={`${card.source}:${card.language}:${card.id}`}>
+                        <button
+                          type="button"
+                          className="catalog-card-open"
+                          onClick={() => navigate(`/catalog/${card.source}/${encodeURIComponent(card.id)}?lang=${card.language}`)}
+                          aria-label={`Abrir detalhes de ${card.name}`}
+                        >
+                          <CardArtwork
+                            source={card.source}
+                            cardId={card.id}
+                            language={card.language}
+                            fallbackUrl={card.imageSmall}
+                            alt={card.name}
+                            placeholderClassName="card-image-placeholder"
+                          />
+                          <div className="catalog-card-copy">
+                            <strong>{card.name}</strong>
+                            <span>{card.localNumber}{card.rarity ? ` · ${card.rarity}` : ''}</span>
+                            {card.types.length > 0 && (
+                              <div className="type-row">
+                                {card.types.map((type) => <span className="type-chip" key={type}>{type}</span>)}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="catalog-favorite-button"
+                          aria-label={favoriteKeys.has(`${card.source}:${card.language}:${card.id}`)
+                            ? `Remover ${card.name} dos favoritos`
+                            : `Adicionar ${card.name} aos favoritos`}
+                          aria-pressed={favoriteKeys.has(`${card.source}:${card.language}:${card.id}`)}
+                          disabled={favoritePending}
+                          onClick={() => onToggleFavorite(card)}
+                        >
+                          <IonIcon
+                            icon={favoriteKeys.has(`${card.source}:${card.language}:${card.id}`) ? heart : heartOutline}
+                            aria-hidden="true"
+                          />
+                        </button>
                       </article>
                     ))}
                   </div>
@@ -175,6 +194,9 @@ interface CatalogLanguageSectionsProps {
   preferredLanguage: CatalogLanguage
   columns: number
   scrollElement: HTMLElement
+  favoriteKeys: ReadonlySet<string>
+  favoritePending: boolean
+  onToggleFavorite: (card: CatalogCard) => void
 }
 
 function CatalogLanguageSections({
@@ -182,6 +204,9 @@ function CatalogLanguageSections({
   preferredLanguage,
   columns,
   scrollElement,
+  favoriteKeys,
+  favoritePending,
+  onToggleFavorite,
 }: CatalogLanguageSectionsProps) {
   const [expandedLanguage, setExpandedLanguage] = useState<CatalogLanguage | null>(preferredLanguage)
 
@@ -195,6 +220,9 @@ function CatalogLanguageSections({
           columns={columns}
           expanded={expandedLanguage === code}
           scrollElement={scrollElement}
+          favoriteKeys={favoriteKeys}
+          favoritePending={favoritePending}
+          onToggleFavorite={onToggleFavorite}
           onToggle={() => setExpandedLanguage((current) => current === code ? null : code)}
         />
       ))}
@@ -214,6 +242,14 @@ export function CatalogPage() {
     total: number
   } | null>(null)
   const queryClient = useQueryClient()
+  const favoritesQuery = useQuery({
+    queryKey: ['favorites'],
+    queryFn: () => favoritesService.list(),
+  })
+  const favoriteMutation = useMutation({
+    mutationFn: async (card: CatalogCard) => favoritesService.toggle(card),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
+  })
 
   const countQuery = useQuery({
     queryKey: ['cards', 'local-count', 'all'],
@@ -270,6 +306,8 @@ export function CatalogPage() {
             setQuery(String(event.detail.value ?? ''))
           }}
         />
+        {favoritesQuery.isError && <p className="form-error" role="alert">{favoritesQuery.error.message}</p>}
+        {favoriteMutation.isError && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
         <section className="catalog-sync-panel">
           <div>
             <strong>Catálogo unificado · TCGdex</strong>
@@ -326,6 +364,9 @@ export function CatalogPage() {
             preferredLanguage={catalogLanguage}
             columns={columns}
             scrollElement={scrollElement}
+            favoriteKeys={new Set((favoritesQuery.data ?? []).map((favorite) => favorite.key))}
+            favoritePending={favoriteMutation.isPending}
+            onToggleFavorite={(card) => favoriteMutation.mutate(card)}
           />
         )}
       </IonContent>

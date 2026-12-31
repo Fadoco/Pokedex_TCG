@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { IonButton, IonContent, IonHeader, IonPage, IonSpinner, IonTitle, IonToolbar } from '@ionic/react'
+import { Capacitor } from '@capacitor/core'
+import { Printer } from '@capgo/capacitor-printer'
 import { useNavigate } from 'react-router-dom'
 import { CardArtwork } from '../components/CardArtwork'
 import { collectionService } from '../services/collectionService'
@@ -9,6 +11,15 @@ export function PrintAlbumPage() {
   const collectionQuery = useQuery({
     queryKey: ['user-collection'],
     queryFn: () => collectionService.list(),
+  })
+  const printMutation = useMutation({
+    mutationFn: async () => {
+      if (Capacitor.isNativePlatform()) {
+        await Printer.printWebView({ name: 'CardDex - Minha coleção' })
+        return
+      }
+      window.print()
+    },
   })
 
   return (
@@ -41,9 +52,12 @@ export function PrintAlbumPage() {
                 <p>{collectionQuery.data.length.toLocaleString('pt-BR')} cartas únicas</p>
               </div>
               <div className="print-album-screen-only">
-                <IonButton onClick={() => window.print()}>Imprimir / salvar PDF</IonButton>
+                <IonButton disabled={printMutation.isPending} onClick={() => printMutation.mutate()}>
+                  {printMutation.isPending ? 'Preparando impressão...' : 'Imprimir / salvar PDF'}
+                </IonButton>
               </div>
             </header>
+            {printMutation.isError && <p className="form-error" role="alert">{printMutation.error.message}</p>}
             <div className="print-album-grid">
               {collectionQuery.data.map((item) => (
                 <article className="print-album-card" key={item.key}>

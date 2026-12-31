@@ -21,7 +21,7 @@ import type { FavoriteCard } from '../interfaces/favorite'
 import { catalogLanguages, isCatalogLanguage } from '../interfaces/catalogLanguage'
 import { cardCatalogService } from '../services/api/cardCatalogService'
 import { collectionService } from '../services/collectionService'
-import { wishlistService } from '../services/wishlistService'
+import { filterWishlistNotInCollection, wishlistService } from '../services/wishlistService'
 
 type WishlistView = 'checklist' | 'saved'
 
@@ -112,6 +112,7 @@ export function WishlistPage() {
     !ownedKeys.has(collectionService.getKey(card.source, card.id, card.language))
   ))
   const wishlistKeys = new Set((wishlistQuery.data ?? []).map((entry) => entry.key))
+  const wishlistCards = filterWishlistNotInCollection(wishlistQuery.data ?? [], ownedKeys)
   const totalInSelectedSet = cardsQuery.data?.length ?? selectedSet?.totalCards ?? 0
   const ownedCount = Math.max(0, totalInSelectedSet - missingCards.length)
   const completion = totalInSelectedSet
@@ -129,14 +130,22 @@ export function WishlistPage() {
         <header className="discover-heading">
           <span className="eyebrow">CHECKLIST DO COLECIONADOR</span>
           <h1>Faltantes por expansão</h1>
-          <p>O checklist compara sua coleção com as cartas já baixadas neste dispositivo.</p>
+          <p>Salve aqui cartas que deseja ter e ainda não adicionou à coleção. O checklist compara sua coleção com as cartas já baixadas neste dispositivo.</p>
           <IonButton fill="outline" onClick={() => navigate('/favorites')}>Abrir favoritos</IonButton>
         </header>
 
-        <IonSegment value={view} onIonChange={(event) => setView(event.detail.value as WishlistView)}>
+        <IonSegment
+          className="wishlist-view-segment"
+          value={view}
+          aria-label="Exibir checklist ou cartas desejadas"
+          onIonChange={(event) => setView(event.detail.value as WishlistView)}
+        >
           <IonSegmentButton value="checklist"><IonLabel>Checklist</IonLabel></IonSegmentButton>
-          <IonSegmentButton value="saved"><IonLabel>Lista de desejos ({wishlistQuery.data?.length ?? 0})</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="saved"><IonLabel>Desejos ({wishlistCards.length})</IonLabel></IonSegmentButton>
         </IonSegment>
+        {addManyMutation.isError && <p className="form-error" role="alert">{addManyMutation.error.message}</p>}
+        {removeMutation.isError && <p className="form-error" role="alert">{removeMutation.error.message}</p>}
+        {addManyMutation.isSuccess && <p className="success-note" role="status">Lista de desejos atualizada.</p>}
 
         {view === 'checklist' ? (
           <>
@@ -232,7 +241,6 @@ export function WishlistPage() {
                 )}
               </>
             )}
-            {addManyMutation.isError && <p className="form-error" role="alert">{addManyMutation.error.message}</p>}
             {wishlistQuery.isError && <p className="form-error" role="alert">{wishlistQuery.error.message}</p>}
           </>
         ) : (
@@ -240,9 +248,13 @@ export function WishlistPage() {
             <p className="form-error" role="alert">{wishlistQuery.error.message}</p>
           ) : wishlistQuery.isLoading ? (
             <div className="loading-state"><IonSpinner name="crescent" /><span>Carregando a lista...</span></div>
-          ) : wishlistQuery.data?.length ? (
+          ) : collectionQuery.isLoading ? (
+            <div className="loading-state"><IonSpinner name="crescent" /><span>Conferindo sua coleção...</span></div>
+          ) : collectionQuery.isError ? (
+            <p className="form-error" role="alert">{collectionQuery.error.message}</p>
+          ) : wishlistCards.length ? (
             <section className="wishlist-card-list">
-              {wishlistQuery.data.map((card) => (
+              {wishlistCards.map((card) => (
                 <SavedCardRow
                   key={card.key}
                   card={card}
@@ -252,15 +264,21 @@ export function WishlistPage() {
                 />
               ))}
             </section>
+          ) : wishlistQuery.data?.length ? (
+            <div className="empty-state">
+              <h2>Todas as cartas desejadas já estão na coleção</h2>
+              <p>Adicione outras cartas pelo checklist ou pelo catálogo; esta lista mostra somente o que ainda falta.</p>
+              <IonButton onClick={() => setView('checklist')}>Ver checklist</IonButton>
+              <IonButton fill="outline" onClick={() => navigate('/collection')}>Abrir coleção</IonButton>
+            </div>
           ) : (
             <div className="empty-state">
               <h2>Sua lista está vazia</h2>
-              <p>Adicione cartas daqui ou nos detalhes de uma carta do catálogo.</p>
+              <p>Ela serve para guardar cartas que você quer ter e ainda não adicionou à sua coleção. Adicione pelo checklist ou nos detalhes de uma carta.</p>
               <IonButton onClick={() => navigate('/catalog')}>Explorar catálogo</IonButton>
             </div>
           )
         )}
-        {removeMutation.isError && <p className="form-error" role="alert">{removeMutation.error.message}</p>}
       </IonContent>
     </IonPage>
   )

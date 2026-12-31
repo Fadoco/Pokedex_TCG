@@ -35,6 +35,7 @@ import type {
   CollectionSortMode,
   UserCollectionItem,
 } from '../interfaces/collection'
+import { cardViewOptions, type CardViewMode } from '../interfaces/cardViewMode'
 import { useIonContentScrollParent } from '../hooks/useIonContentScrollParent'
 import { useResponsiveGridColumns } from '../hooks/useResponsiveGridColumns'
 import {
@@ -44,18 +45,11 @@ import {
   type CollectionFilterPreset,
 } from '../services/collectionFilterPresets'
 
-type ViewMode = 'album' | 'large' | 'compact' | 'list'
+type ViewMode = CardViewMode
 type GroupMode = 'none' | 'set' | 'language' | 'category'
 type CollectionVirtualRow =
   | { key: string; type: 'heading'; label: string; languageHeading: boolean }
   | { key: string; type: 'cards'; items: UserCollectionItem[] }
-
-const viewOptions: Array<{ value: ViewMode; label: string }> = [
-  { value: 'album', label: 'Álbum' },
-  { value: 'large', label: 'Grade grande' },
-  { value: 'compact', label: 'Compacta' },
-  { value: 'list', label: 'Lista' },
-]
 
 const conditions: CardCondition[] = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged']
 const emptyCollection: UserCollectionItem[] = []
@@ -190,7 +184,7 @@ export function CollectionPage() {
   const [query, setQuery] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('carddex:collection-view')
-    return viewOptions.some((option) => option.value === saved) ? saved as ViewMode : 'album'
+    return cardViewOptions.some((option) => option.value === saved) ? saved as ViewMode : 'album'
   })
   const [conditionFilter, setConditionFilter] = useState<string>(() => storedChoice(
     'carddex:collection-condition',
@@ -604,23 +598,32 @@ export function CollectionPage() {
               </button>
             </section>
 
-            <div className="collection-feature-actions">
-              <IonButton fill="outline" onClick={() => setProgressOpen(true)}>Progresso por expansão</IonButton>
-              <IonButton fill="outline" disabled={totalQuantity === 0} onClick={() => navigate('/collection/print')}>Imprimir álbum</IonButton>
-              <IonButton fill="outline" onClick={() => navigate('/decks')}>Construtor de decks</IonButton>
-              <IonButton fill="outline" onClick={() => setDuplicatesOpen(true)}>Possíveis duplicatas</IonButton>
-              <IonButton
-                fill="outline"
-                disabled={tradeCardCount === 0 || tradeQuery.isError}
-                onClick={() => {
-                  setTradeShareError(null)
-                  setTradeShareConfirmation(true)
-                }}
-              >
-                Compartilhar trocas ({tradeCardCount})
-              </IonButton>
-              <IonButton fill="clear" onClick={() => navigate('/wishlist')}>Checklist de faltantes</IonButton>
-            </div>
+            <details className="collection-tools-panel">
+              <summary>Ferramentas da coleção</summary>
+              <div className="collection-feature-actions">
+                <div className="collection-feature-group">
+                  <strong>Planejar</strong>
+                  <IonButton fill="outline" onClick={() => setProgressOpen(true)}>Progresso por expansão</IonButton>
+                  <IonButton fill="outline" disabled={totalQuantity === 0} onClick={() => navigate('/collection/print')}>Imprimir álbum</IonButton>
+                  <IonButton fill="outline" onClick={() => navigate('/decks')}>Construtor de decks</IonButton>
+                </div>
+                <div className="collection-feature-group">
+                  <strong>Organizar e compartilhar</strong>
+                  <IonButton fill="outline" onClick={() => setDuplicatesOpen(true)}>Possíveis duplicatas</IonButton>
+                  <IonButton
+                    fill="outline"
+                    disabled={tradeCardCount === 0 || tradeQuery.isError}
+                    onClick={() => {
+                      setTradeShareError(null)
+                      setTradeShareConfirmation(true)
+                    }}
+                  >
+                    Compartilhar trocas ({tradeCardCount})
+                  </IonButton>
+                  <IonButton fill="clear" onClick={() => navigate('/wishlist')}>Checklist de faltantes e lista de desejos</IonButton>
+                </div>
+              </div>
+            </details>
             {tradeQuery.isError && <p className="form-error" role="alert">{tradeQuery.error.message}</p>}
             {tradeShareError && <p className="form-error" role="alert">{tradeShareError}</p>}
             {tradeMutation.isError && <p className="form-error" role="alert">{tradeMutation.error.message}</p>}
@@ -647,6 +650,54 @@ export function CollectionPage() {
                   setQuery(String(event.detail.value ?? ''))
                 }}
               />
+              <div className="collection-controls-row">
+                <div className="collection-view-switcher" role="group" aria-label="Modo de visualização">
+                  {cardViewOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={viewMode === option.value}
+                      onClick={() => {
+                        updateStoredChoice('carddex:collection-view', option.value, setViewMode, setFilterStorageError)
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="collection-batch-toolbar">
+                  <IonButton
+                    fill={selectionMode ? 'solid' : 'outline'}
+                    onClick={() => {
+                      setSelectionMode((current) => !current)
+                      setSelectedKeys([])
+                    }}
+                  >
+                    {selectionMode ? 'Cancelar seleção' : 'Editar em lote'}
+                  </IonButton>
+                  {selectionMode && (
+                    <>
+                      <span>{selectedKeys.length} selecionada(s)</span>
+                      <IonButton
+                        fill="clear"
+                        onClick={() => setSelectedKeys((current) => {
+                          const loaded = items.map((item) => item.key)
+                          return loaded.every((key) => current.includes(key))
+                            ? current.filter((key) => !loaded.includes(key))
+                            : [...new Set([...current, ...loaded])]
+                        })}
+                      >
+                        Selecionar cartas carregadas
+                      </IonButton>
+                      <IonButton disabled={selectedKeys.length === 0} onClick={() => setBatchEditOpen(true)}>
+                        Editar selecionadas
+                      </IonButton>
+                    </>
+                  )}
+                </div>
+              </div>
+              <details className="collection-filter-panel">
+                <summary>Filtros, agrupamento e opções salvas</summary>
               <div className="collection-filter-row">
                 <IonSelect label="Conservação" value={conditionFilter} interface="popover" onIonChange={(event) => {
                   scrollElement?.scrollTo({ top: 0 })
@@ -772,51 +823,7 @@ export function CollectionPage() {
                 </IonButton>
               </div>
               <p className="source-note">O filtro por tipo usa os dados registrados ao adicionar a carta pelo catálogo; cartas antigas sem tipo não são classificadas até serem atualizadas.</p>
-              <div className="collection-batch-toolbar">
-                <IonButton
-                  fill={selectionMode ? 'solid' : 'outline'}
-                  onClick={() => {
-                    setSelectionMode((current) => !current)
-                    setSelectedKeys([])
-                  }}
-                >
-                  {selectionMode ? 'Cancelar seleção' : 'Editar em lote'}
-                </IonButton>
-                {selectionMode && (
-                  <>
-                    <span>{selectedKeys.length} selecionada(s)</span>
-                    <IonButton
-                      fill="clear"
-                      onClick={() => setSelectedKeys((current) => {
-                        const loaded = items.map((item) => item.key)
-                        return loaded.every((key) => current.includes(key))
-                          ? current.filter((key) => !loaded.includes(key))
-                          : [...new Set([...current, ...loaded])]
-                      })}
-                    >
-                      Selecionar cartas carregadas
-                    </IonButton>
-                    <IonButton disabled={selectedKeys.length === 0} onClick={() => setBatchEditOpen(true)}>
-                      Editar selecionadas
-                    </IonButton>
-                  </>
-                )}
-              </div>
-              <div className="collection-view-switcher" role="group" aria-label="Modo de visualização">
-                {viewOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={viewMode === option.value}
-                    onClick={() => {
-                      scrollElement?.scrollTo({ top: 0 })
-                      updateStoredChoice('carddex:collection-view', option.value, setViewMode, setFilterStorageError)
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              </details>
             </div>
 
             {filterStorageError && <p className="form-error">{filterStorageError}</p>}
