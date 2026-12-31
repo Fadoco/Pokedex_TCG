@@ -274,6 +274,7 @@ export function SettingsPage() {
     <IonPage>
       <IonHeader><IonToolbar><IonTitle>Configurações</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding">
+        <h1 className="visually-hidden">Configurações</h1>
         <IonAccordionGroup onIonChange={(event) => {
           const value = event.detail.value
           setCatalogStorageOpen(value === 'offline-catalog'

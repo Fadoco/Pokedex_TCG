@@ -185,18 +185,23 @@ export function HomePage() {
           <p className="form-error" role="alert">Não foi possível calcular o progresso das metas: {goalProgressQuery.error.message}</p>
         )}
 
-        <section className="dashboard-hero">
-          <div>
-            <span className="eyebrow">SUA COLEÇÃO, EM UM SÓ LUGAR</span>
-            <h2>Descubra, organize e acompanhe.</h2>
-            <p>Catálogo multilíngue, detalhes de impressão e informações de posse — mesmo sem criar uma conta.</p>
-          </div>
-          <div className="dashboard-actions">
-            <IonButton onClick={() => navigate('/catalog')}>Explorar catálogo</IonButton>
-            <IonButton fill="outline" onClick={() => navigate('/collection')}>Abrir álbum</IonButton>
-            <IonButton fill="clear" onClick={() => navigate('/scan')}>Identificar por foto</IonButton>
-          </div>
-        </section>
+        {onboardingComplete && (
+          <section className="dashboard-hero">
+            <div>
+              <span className="eyebrow">SUA COLEÇÃO, EM UM SÓ LUGAR</span>
+              <h2>Descubra, organize e acompanhe.</h2>
+              <p>Catálogo multilíngue, detalhes de impressão e informações de posse — mesmo sem criar uma conta.</p>
+            </div>
+            <div className="dashboard-actions">
+              <IonButton onClick={() => navigate('/catalog')}>Explorar catálogo</IonButton>
+              <IonButton fill="outline" onClick={() => navigate('/collection')}>Abrir álbum</IonButton>
+              <details className="dashboard-action-disclosure">
+                <summary>Mais opções</summary>
+                <IonButton fill="clear" onClick={() => navigate('/scan')}>Identificar por foto</IonButton>
+              </details>
+            </div>
+          </section>
+        )}
 
         <section className="dashboard-stats" aria-label="Estatísticas da coleção">
           <article><span>Impressões disponíveis</span><strong>{cardsQuery.data?.toLocaleString('pt-BR') ?? '—'}</strong></article>
@@ -205,6 +210,11 @@ export function HomePage() {
           <article><span>Favoritas</span><strong>{favoritesQuery.data?.length.toLocaleString('pt-BR') ?? '0'}</strong></article>
         </section>
 
+        <details className="dashboard-disclosure">
+          <summary>
+            <span>Panorama e valores</span>
+            <small>Composição, cotações e desempenho da coleção</small>
+          </summary>
         {collection.length > 0 && (
           <section className="dashboard-section collection-insights">
             <div className="dashboard-section-heading">
@@ -242,7 +252,7 @@ export function HomePage() {
           {portfolioQuery.isLoading ? (
             <div className="loading-state"><IonSpinner name="crescent" /><span>Calculando observações locais...</span></div>
           ) : portfolioQuery.isError ? (
-            <p className="form-error">{portfolioQuery.error.message}</p>
+            <p className="form-error" role="alert">{portfolioQuery.error.message}</p>
           ) : portfolioQuery.data?.quotes.length ? (
             <div className="finance-dashboard-grid">
               {portfolioQuery.data.quotes.map((entry) => (
@@ -278,70 +288,79 @@ export function HomePage() {
             </div>
           )}
         </section>
+        </details>
 
-        {recentCards.length > 0 && (
-          <section className="dashboard-section">
-            <div className="dashboard-section-heading">
-              <div><span className="eyebrow">SEU ÁLBUM</span><h2>Adicionadas recentemente</h2></div>
-              <IonButton fill="clear" onClick={() => navigate('/collection')}>Ver coleção</IonButton>
-            </div>
-            <div className="dashboard-card-strip">
-              {recentCards.map((item) => (
-                <button key={item.key} type="button" onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}>
-                  <CardArtwork source={item.source} cardId={item.cardId} language={item.language} fallbackUrl={item.imageSmall} alt={item.name} placeholderClassName="dashboard-card-placeholder" />
-                  <strong>{item.name}</strong><small>{item.setName ?? item.cardNumber}</small>
-                </button>
-              ))}
-            </div>
-          </section>
+        {(recentCards.length > 0 || topCards.length > 0 || sets.length > 0 || Boolean(favoritesQuery.data?.length)) && (
+          <details className="dashboard-disclosure">
+            <summary>
+              <span>Mais do seu álbum</span>
+              <small>Cartas recentes, expansões e favoritos</small>
+            </summary>
+            {recentCards.length > 0 && (
+              <section className="dashboard-section">
+                <div className="dashboard-section-heading">
+                  <div><span className="eyebrow">SEU ÁLBUM</span><h2>Adicionadas recentemente</h2></div>
+                  <IonButton fill="clear" onClick={() => navigate('/collection')}>Ver coleção</IonButton>
+                </div>
+                <div className="dashboard-card-strip">
+                  {recentCards.map((item) => (
+                    <button key={item.key} type="button" onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}>
+                      <CardArtwork source={item.source} cardId={item.cardId} language={item.language} fallbackUrl={item.imageSmall} alt={item.name} placeholderClassName="dashboard-card-placeholder" />
+                      <strong>{item.name}</strong><small>{item.setName ?? item.cardNumber}</small>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {topCards.length > 0 && (
+              <section className="dashboard-section">
+                <div className="dashboard-section-heading">
+                  <div><span className="eyebrow">COTAÇÕES SALVAS</span><h2>Cartas mais valiosas</h2></div>
+                </div>
+                <div className="dashboard-top-values">
+                  {topCards.map((item) => (
+                    <button key={item.key} type="button" onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language}`)}>
+                      <CardArtwork source={item.source} cardId={item.cardId} language={item.language} fallbackUrl={item.imageSmall} alt={item.name} placeholderClassName="dashboard-card-placeholder" />
+                      <span><strong>{item.name}</strong><small>{formatMoney(item.amount * item.quantity, quote?.currency ?? 'USD')} · {quote?.marketSource}</small></span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {sets.length > 0 && (
+              <section className="dashboard-section">
+                <div className="dashboard-section-heading">
+                  <div><span className="eyebrow">EM ANDAMENTO</span><h2>Coleções no seu álbum</h2></div>
+                  <IonButton fill="clear" onClick={() => navigate('/collection')}>Organizar</IonButton>
+                </div>
+                <div className="dashboard-set-list">
+                  {sets.map(([name, count]) => (
+                    <div key={name}><span>{name}</span><strong>{count} {count === 1 ? 'carta' : 'cartas'}</strong></div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {favoritesQuery.data?.length ? (
+              <section className="dashboard-section">
+                <div className="dashboard-section-heading">
+                  <div><span className="eyebrow">GUARDADAS PARA DEPOIS</span><h2>Favoritas</h2></div>
+                  <IonButton fill="clear" onClick={() => navigate('/favorites')}>Ver todas</IonButton>
+                </div>
+                <div className="dashboard-card-strip">
+                  {favoritesQuery.data.slice(0, 4).map((favorite) => (
+                    <button key={favorite.key} type="button" onClick={() => navigate(`/catalog/${favorite.source}/${encodeURIComponent(favorite.cardId)}?lang=${favorite.language}`)}>
+                      <CardArtwork source={favorite.source} cardId={favorite.cardId} language={favorite.language} fallbackUrl={favorite.imageSmall} alt={favorite.name} placeholderClassName="dashboard-card-placeholder" />
+                      <strong>{favorite.name}</strong><small>{favorite.setName ?? favorite.localNumber}</small>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </details>
         )}
-
-        {topCards.length > 0 && (
-          <section className="dashboard-section">
-            <div className="dashboard-section-heading">
-              <div><span className="eyebrow">COTAÇÕES SALVAS</span><h2>Cartas mais valiosas</h2></div>
-            </div>
-            <div className="dashboard-top-values">
-              {topCards.map((item) => (
-                <button key={item.key} type="button" onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language}`)}>
-                  <CardArtwork source={item.source} cardId={item.cardId} language={item.language} fallbackUrl={item.imageSmall} alt={item.name} placeholderClassName="dashboard-card-placeholder" />
-                  <span><strong>{item.name}</strong><small>{formatMoney(item.amount * item.quantity, quote?.currency ?? 'USD')} · {quote?.marketSource}</small></span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {sets.length > 0 && (
-          <section className="dashboard-section">
-            <div className="dashboard-section-heading">
-              <div><span className="eyebrow">EM ANDAMENTO</span><h2>Coleções no seu álbum</h2></div>
-              <IonButton fill="clear" onClick={() => navigate('/collection')}>Organizar</IonButton>
-            </div>
-            <div className="dashboard-set-list">
-              {sets.map(([name, count]) => (
-                <div key={name}><span>{name}</span><strong>{count} {count === 1 ? 'carta' : 'cartas'}</strong></div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {favoritesQuery.data?.length ? (
-          <section className="dashboard-section">
-            <div className="dashboard-section-heading">
-              <div><span className="eyebrow">GUARDADAS PARA DEPOIS</span><h2>Favoritas</h2></div>
-              <IonButton fill="clear" onClick={() => navigate('/favorites')}>Ver todas</IonButton>
-            </div>
-            <div className="dashboard-card-strip">
-              {favoritesQuery.data.slice(0, 4).map((favorite) => (
-                <button key={favorite.key} type="button" onClick={() => navigate(`/catalog/${favorite.source}/${encodeURIComponent(favorite.cardId)}?lang=${favorite.language}`)}>
-                  <CardArtwork source={favorite.source} cardId={favorite.cardId} language={favorite.language} fallbackUrl={favorite.imageSmall} alt={favorite.name} placeholderClassName="dashboard-card-placeholder" />
-                  <strong>{favorite.name}</strong><small>{favorite.setName ?? favorite.localNumber}</small>
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : null}
 
         {!databaseReady && <p className="source-note">Preparando armazenamento local...</p>}
       </IonContent>

@@ -297,6 +297,7 @@ export function CatalogPage() {
     <IonPage>
       <IonHeader><IonToolbar><IonTitle>Catalogo</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding" ref={contentRef}>
+        <h1 className="visually-hidden">Catálogo de cartas</h1>
         <IonSearchbar
           debounce={400}
           placeholder="Nome, numero ou codigo da colecao"

@@ -263,15 +263,18 @@ export function ScannerPage() {
         <IonButton expand="block" onClick={() => inputRef.current?.click()} disabled={isScanning}>
           {isScanning ? 'Lendo imagem...' : 'Abrir camera ou escolher foto'}
         </IonButton>
-        <IonButton
-          expand="block"
-          fill="outline"
-          onClick={() => batchInputRef.current?.click()}
-          disabled={isScanning}
-        >
-          Identificar várias cartas
-        </IonButton>
-        <p className="source-note">O lote aceita até {maxCardImageBatchSize} imagens. Revise os resultados e selecione uma correspondência por foto antes de adicionar.</p>
+        <details className="scanner-batch-panel">
+          <summary>Processar várias cartas</summary>
+          <IonButton
+            expand="block"
+            fill="outline"
+            onClick={() => batchInputRef.current?.click()}
+            disabled={isScanning}
+          >
+            Escolher várias fotos
+          </IonButton>
+          <p className="source-note">O lote aceita até {maxCardImageBatchSize} imagens. Revise os resultados e selecione uma correspondência por foto antes de adicionar.</p>
+        </details>
         {previewUrl && <img className="scanner-preview" src={previewUrl} alt="Imagem selecionada para leitura" />}
         {isScanning && (
           <div className="scanner-progress" role="status" aria-live="polite">
@@ -332,6 +335,7 @@ export function ScannerPage() {
                     </button>
                     <IonButton
                       size="small"
+                      aria-label={`Adicionar ${card.name} à coleção`}
                       disabled={addScannedMutation.isPending}
                       onClick={() => addScannedMutation.mutate(card)}
                     >
@@ -362,7 +366,7 @@ export function ScannerPage() {
                   <strong>{entry.fileName}</strong>
                   <span>{entry.selectedKey ? 'Correspondência selecionada' : 'Selecione uma correspondência'}</span>
                 </div>
-                {entry.error && <p className="form-error">{entry.error}</p>}
+                {entry.error && <p className="form-error" role="alert">{entry.error}</p>}
                 {entry.recognizedText && (
                   <details className="scanner-recognition">
                     <summary>Texto lido</summary>

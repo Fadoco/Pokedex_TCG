@@ -40,6 +40,7 @@ export function FavoritesPage() {
     <IonPage>
       <IonHeader><IonToolbar><IonTitle>Favoritos</IonTitle></IonToolbar></IonHeader>
       <IonContent className="ion-padding">
+        <h1 className="visually-hidden">Favoritos</h1>
         <p className="source-note">Suas cartas salvas para encontrar novamente no catálogo.</p>
         <IonButton fill="outline" onClick={() => navigate('/wishlist')}>Lista de desejos e faltantes</IonButton>
         {viewStorageError && <p className="form-error" role="alert">{viewStorageError}</p>}
@@ -93,12 +94,6 @@ export function FavoritesPage() {
                   <strong>{favorite.name}</strong>
                   <span>{favorite.setName ?? 'Coleção não informada'} · {favorite.localNumber} · {favorite.language.toUpperCase()}</span>
                   <div className="album-card-actions favorite-album-actions">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/catalog/${favorite.source}/${encodeURIComponent(favorite.cardId)}?lang=${favorite.language}`)}
-                    >
-                      Detalhes
-                    </button>
                     <button
                       type="button"
                       className="favorite-album-remove"

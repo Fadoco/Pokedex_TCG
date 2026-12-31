@@ -56,7 +56,17 @@ function SavedCardRow({
           <small>{card.setName ?? 'Coleção não informada'} · {card.localNumber} · {card.language.toUpperCase()}</small>
         </span>
       </button>
-      <IonButton size="small" fill="outline" onClick={onAction}>{actionLabel}</IonButton>
+      <IonButton
+        size="small"
+        fill="outline"
+        aria-label={actionLabel === 'Quero'
+          ? `Adicionar ${card.name} à lista de desejos`
+          : `Remover ${card.name} da lista de desejos`}
+        aria-pressed={actionLabel !== 'Quero'}
+        onClick={onAction}
+      >
+        {actionLabel}
+      </IonButton>
     </article>
   )
 }

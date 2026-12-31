@@ -131,40 +131,43 @@ function CollectionCard({
         {mode !== 'compact' && mode !== 'album' && (
           <span>{item.condition} · {item.finish}</span>
         )}
-        <div className="album-card-actions">
-          <button type="button" onClick={() => onEdit(item)}>Editar posse</button>
-          <button type="button" onClick={() => onHistory(item)}>Histórico</button>
-          <button
-            type="button"
-            onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}
-          >
-            Detalhes
-          </button>
-          <button type="button" className="album-remove" onClick={() => onRemove(item)}>Remover</button>
-        </div>
-        {item.quantity > 1 && (
-          <div className="trade-quantity-control" aria-label={`Cópias extras disponíveis para troca de ${item.name}`}>
-            <span>{tradeQuantity} de {item.quantity - 1} extra(s) para troca</span>
-            <IonButton
-              size="small"
-              fill="clear"
-              aria-label={`Remover uma cópia de ${item.name} da lista de trocas`}
-              disabled={tradeQuantity === 0}
-              onClick={() => onTradeChange(item.key, tradeQuantity - 1, item.quantity - 1)}
+        <details className="album-card-actions-panel">
+          <summary aria-label={`Ações para ${item.name}`}>Ações</summary>
+          <div className="album-card-actions">
+            <button type="button" onClick={() => onEdit(item)}>Editar posse</button>
+            <button type="button" onClick={() => onHistory(item)}>Histórico</button>
+            <button
+              type="button"
+              onClick={() => navigate(`/catalog/${item.source}/${encodeURIComponent(item.cardId)}?lang=${item.language ?? 'en'}`)}
             >
-              −
-            </IonButton>
-            <IonButton
-              size="small"
-              fill="outline"
-              aria-label={`Adicionar uma cópia de ${item.name} à lista de trocas`}
-              disabled={tradeQuantity >= item.quantity - 1}
-              onClick={() => onTradeChange(item.key, tradeQuantity + 1, item.quantity - 1)}
-            >
-              +
-            </IonButton>
+              Detalhes
+            </button>
+            <button type="button" className="album-remove" onClick={() => onRemove(item)}>Remover</button>
           </div>
-        )}
+          {item.quantity > 1 && (
+            <div className="trade-quantity-control" aria-label={`Cópias extras disponíveis para troca de ${item.name}`}>
+              <span>{tradeQuantity} de {item.quantity - 1} extra(s) para troca</span>
+              <IonButton
+                size="small"
+                fill="clear"
+                aria-label={`Remover uma cópia de ${item.name} da lista de trocas`}
+                disabled={tradeQuantity === 0}
+                onClick={() => onTradeChange(item.key, tradeQuantity - 1, item.quantity - 1)}
+              >
+                −
+              </IonButton>
+              <IonButton
+                size="small"
+                fill="outline"
+                aria-label={`Adicionar uma cópia de ${item.name} à lista de trocas`}
+                disabled={tradeQuantity >= item.quantity - 1}
+                onClick={() => onTradeChange(item.key, tradeQuantity + 1, item.quantity - 1)}
+              >
+                +
+              </IonButton>
+            </div>
+          )}
+        </details>
       </div>
     </article>
   )
@@ -599,7 +602,19 @@ export function CollectionPage() {
             </section>
 
             <details className="collection-tools-panel">
-              <summary>Ferramentas da coleção</summary>
+              <summary>
+                <span>Ferramentas e resumo</span>
+                <small>{duplicateQuantity} duplicadas{Object.keys(investedByCurrency).length > 0 ? ' · valores registrados' : ''}</small>
+              </summary>
+              <section className="collection-stats" aria-label="Estatísticas adicionais da coleção">
+                <article><strong>{duplicateQuantity.toLocaleString('pt-BR')}</strong><span>Duplicadas</span></article>
+                {Object.entries(investedByCurrency).map(([currency, amount]) => (
+                  <article key={currency}>
+                    <strong>{new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(amount)}</strong>
+                    <span>Investido registrado · {currency}</span>
+                  </article>
+                ))}
+              </section>
               <div className="collection-feature-actions">
                 <div className="collection-feature-group">
                   <strong>Planejar</strong>
@@ -627,18 +642,6 @@ export function CollectionPage() {
             {tradeQuery.isError && <p className="form-error" role="alert">{tradeQuery.error.message}</p>}
             {tradeShareError && <p className="form-error" role="alert">{tradeShareError}</p>}
             {tradeMutation.isError && <p className="form-error" role="alert">{tradeMutation.error.message}</p>}
-
-            <section className="collection-stats">
-              <article><strong>{totalQuantity.toLocaleString('pt-BR')}</strong><span>Exemplares</span></article>
-              <article><strong>{(uniqueCount ?? 0).toLocaleString('pt-BR')}</strong><span>Cartas únicas</span></article>
-              <article><strong>{duplicateQuantity.toLocaleString('pt-BR')}</strong><span>Duplicadas</span></article>
-              {Object.entries(investedByCurrency).map(([currency, amount]) => (
-                <article key={currency}>
-                  <strong>{new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(amount)}</strong>
-                  <span>Investido registrado · {currency}</span>
-                </article>
-              ))}
-            </section>
 
             <div className="collection-toolbar">
               <IonSearchbar
